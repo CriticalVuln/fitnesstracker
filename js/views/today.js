@@ -410,12 +410,16 @@ window.Cadence.Views.Today = (function () {
     if (todayWorkouts.length === 1) {
       const st0 = U.summarizeWorkout(todayWorkouts[0]);
       const durBit = todayWorkouts[0].durationMin ? ` · ${todayWorkouts[0].durationMin}m` : '';
-      const doneLbl = st0.skippedSets > 0
-        ? `${st0.totalSets}/${st0.plannedSets} sets logged today${durBit}`
-        : `Logged today${durBit}`;
-      loggedTodayChipHtml = `<a href="#/progress?tab=history" class="badge badge-olive" style="font-size:0.66rem;padding:2px 8px;text-decoration:none;" title="View logged workout in Progress → History">${Icons.check} ${U.escapeHtml(doneLbl)} · View</a>`;
+      if (st0.isFull) {
+        loggedTodayChipHtml = `<a href="#/progress?tab=history" class="badge badge-olive tabular" style="font-size:0.66rem;padding:2px 8px;text-decoration:none;" title="View logged workout in Progress → History">${Icons.check} Full workout (${st0.totalSets}/${st0.plannedSets}${durBit}) · View</a>`;
+      } else if (st0.isMissed) {
+        loggedTodayChipHtml = `<a href="#/progress?tab=history" class="badge badge-fig tabular" style="font-size:0.66rem;padding:2px 8px;text-decoration:none;" title="View logged session in Progress → History">0/${st0.plannedSets} sets skipped · View</a>`;
+      } else {
+        loggedTodayChipHtml = `<a href="#/progress?tab=history" class="badge badge-honey tabular" style="font-size:0.66rem;padding:2px 8px;text-decoration:none;" title="Partial workout logged — view in Progress → History">${st0.totalSets}/${st0.plannedSets} sets (${st0.completionPct}%${durBit}) · View</a>`;
+      }
     } else if (todayWorkouts.length > 1) {
-      loggedTodayChipHtml = `<a href="#/progress?tab=history" class="badge badge-olive" style="font-size:0.66rem;padding:2px 8px;text-decoration:none;" title="View logged workouts in Progress → History">${Icons.check} ${todayWorkouts.length} logged today · View</a>`;
+      const allFullToday = todayWorkouts.every(w => U.summarizeWorkout(w).isFull);
+      loggedTodayChipHtml = `<a href="#/progress?tab=history" class="badge ${allFullToday ? 'badge-olive' : 'badge-honey'} tabular" style="font-size:0.66rem;padding:2px 8px;text-decoration:none;" title="View logged workouts in Progress → History">${allFullToday ? `${Icons.check} ` : ''}${todayWorkouts.length} logged today · View</a>`;
     }
 
     // This week rhythm strip (Mon - Sun)
@@ -423,7 +427,18 @@ window.Cadence.Views.Today = (function () {
     const weightSet = new Set(weights.map(w => w.date));
     const workoutByDate = {};
     for (const wk of workouts) {
-      if (!workoutByDate[wk.date]) workoutByDate[wk.date] = wk.split;
+      const st = U.summarizeWorkout(wk);
+      const prev = workoutByDate[wk.date];
+      if (!prev || st.completionPct >= prev.completionPct) {
+        workoutByDate[wk.date] = {
+          split: wk.split,
+          isFull: st.isFull,
+          isMissed: st.isMissed,
+          completionPct: st.completionPct,
+          totalSets: st.totalSets,
+          plannedSets: st.plannedSets
+        };
+      }
     }
     const activitiesByDate = {};
     for (const a of activities) {
@@ -432,7 +447,9 @@ window.Cadence.Views.Today = (function () {
     }
     const todayActSum = U.summarizeActivities(activitiesByDate[today] || []);
     const weekWeighCount = weekDates.filter(d => weightSet.has(d)).length;
-    const weekWorkoutCount = workouts.filter(w => weekDates.includes(w.date)).length;
+    const weekWorkouts = workouts.filter(w => weekDates.includes(w.date));
+    const weekComp = U.computeCompletionStats(weekWorkouts);
+    const weekWorkoutCount = weekWorkouts.filter(w => !U.summarizeWorkout(w).isMissed).length;
     const weekActSum = U.summarizeActivities(activities.filter(a => weekDates.includes(a.date)));
     const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -762,26 +779,29 @@ window.Cadence.Views.Today = (function () {
             <span class="card-kicker">This week's rhythm</span>
             <span style="font-size:var(--text-xs);color:var(--ink-secondary);" class="tabular">
               <strong>${weekWeighCount}</strong>/${settings.weeklyWeighGoal || 7} weigh-ins &nbsp;·&nbsp;
-              <strong>${weekWorkoutCount}</strong>/${settings.weeklyWorkoutGoal || 4} workouts${weekActSum.count > 0 ? ` &nbsp;·&nbsp; <strong>${weekActSum.totalMin}m</strong> walks/runs` : ''}
+              <strong>${weekWorkoutCount}</strong>/${settings.weeklyWorkoutGoal || 4} workouts${weekComp.avgPct !== null && weekComp.skippedSets > 0 ? ` (${weekComp.avgPct}% sets)` : ''}${weekActSum.count > 0 ? ` &nbsp;·&nbsp; <strong>${weekActSum.totalMin}m</strong> walks/runs` : ''}
             </span>
           </div>
           <div class="rhythm-strip">
             ${weekDates.map((dk, i) => {
               const isToday = dk === today;
               const weighed = weightSet.has(dk);
-              const split = workoutByDate[dk];
+              const wkInfo = workoutByDate[dk];
               const dayActs = activitiesByDate[dk] || [];
               const dayActSum = dayActs.length ? U.summarizeActivities(dayActs) : null;
               const dayNum = U.parseDateKey(dk).getDate();
-              const spMeta = split ? U.SPLIT_META[split] : null;
+              const spMeta = wkInfo ? U.SPLIT_META[wkInfo.split] : null;
+              const wkTip = spMeta
+                ? ` · ${spMeta.name}${wkInfo.isFull ? ' (100%)' : ` (${wkInfo.totalSets}/${wkInfo.plannedSets} sets · ${wkInfo.completionPct}%)`}`
+                : '';
               const tipAct = dayActSum ? ` · ${U.formatActivityCounts(dayActSum.walks, dayActSum.runs)} (${dayActSum.totalMin}m)` : '';
               return `
-                <div class="rhythm-day ${isToday ? 'is-today' : ''}" title="${U.escapeHtml(U.formatDateMedium(dk))}${weighed ? ' · Weighed in' : ''}${spMeta ? ` · ${spMeta.name}` : ''}${U.escapeHtml(tipAct)}">
+                <div class="rhythm-day ${isToday ? 'is-today' : ''}" title="${U.escapeHtml(U.formatDateMedium(dk))}${weighed ? ' · Weighed in' : ''}${U.escapeHtml(wkTip)}${U.escapeHtml(tipAct)}">
                   <span class="rhythm-day-name">${dayNames[i]}</span>
                   <span class="rhythm-day-num tabular">${dayNum}</span>
                   <div class="rhythm-indicators">
                     <span class="rhythm-weigh-dot ${weighed ? 'is-done' : ''}" aria-label="${weighed ? 'Weighed in' : 'Not weighed in'}"></span>
-                    ${spMeta ? `<span class="rhythm-split-chip" style="background:${spMeta.bg};color:${spMeta.color};">${spMeta.short}</span>` : ''}
+                    ${spMeta ? `<span class="rhythm-split-chip ${wkInfo.isFull ? '' : 'is-partial'}" style="background:${wkInfo.isFull ? spMeta.bg : 'transparent'};color:${spMeta.color};${wkInfo.isFull ? '' : `border:1px dashed ${spMeta.color};opacity:0.85;`}">${spMeta.short}</span>` : ''}
                     ${dayActSum ? `<span class="rhythm-walk-dot" aria-label="Walk or run logged"></span>` : ''}
                   </div>
                 </div>
@@ -942,6 +962,12 @@ window.Cadence.Views.Today = (function () {
             userExpanded = false;
             userMinimized = false;
             previewSplit = null;
+          },
+          onDiscarded() {
+            userExpanded = false;
+            userMinimized = false;
+            previewSplit = null;
+            render(mount, app);
           }
         });
       }

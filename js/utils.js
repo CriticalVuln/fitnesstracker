@@ -580,11 +580,20 @@ window.Cadence.Utils = (function () {
     let totalCardioMin = 0;
     let totalTimedSec = 0;
     let totalReps = 0;
+    let totalExercises = 0;
+    let doneExercises = 0;
+    let partialExercises = 0;
+    let skippedExercises = 0;
     for (const ex of session.exercises || []) {
       const sets = ex.sets || [];
+      if (!sets.length) continue;
+      totalExercises++;
       plannedSets += sets.length;
       const doneSets = sets.filter(s => s.done !== false);
       totalSets += doneSets.length;
+      if (doneSets.length === sets.length) doneExercises++;
+      else if (doneSets.length === 0) skippedExercises++;
+      else partialExercises++;
       if (ex.type === 'cardio') {
         for (const s of doneSets) totalCardioMin += Number(s.durationMin) || 0;
       } else if (ex.type === 'timed') {
@@ -598,14 +607,83 @@ window.Cadence.Utils = (function () {
         }
       }
     }
+    const skippedSets = Math.max(0, plannedSets - totalSets);
+    const completionPct = plannedSets > 0 ? Math.round((totalSets / plannedSets) * 100) : 0;
     return {
       totalSets,
       plannedSets,
-      skippedSets: Math.max(0, plannedSets - totalSets),
+      skippedSets,
+      completionPct,
+      isFull: plannedSets > 0 && totalSets === plannedSets,
+      isPartial: totalSets > 0 && totalSets < plannedSets,
+      isMissed: plannedSets > 0 && totalSets === 0,
+      totalExercises,
+      doneExercises,
+      partialExercises,
+      skippedExercises,
       totalVolume: Math.round(totalVolume),
       totalCardioMin: round1(totalCardioMin),
       totalTimedSec: Math.round(totalTimedSec),
       totalReps
+    };
+  }
+
+  function computeCompletionStats(workouts) {
+    const list = workouts || [];
+    let fullCount = 0;
+    let partialCount = 0;
+    let missedCount = 0;
+    let doneSets = 0;
+    let plannedSets = 0;
+    const bySplit = {};
+    for (const sp of SPLIT_ORDER) {
+      bySplit[sp] = { sessions: 0, fullCount: 0, doneSets: 0, plannedSets: 0, pct: null };
+    }
+    for (const wk of list) {
+      const st = summarizeWorkout(wk);
+      doneSets += st.totalSets;
+      plannedSets += st.plannedSets;
+      if (st.isFull) fullCount++;
+      else if (st.isMissed) missedCount++;
+      else if (st.isPartial) partialCount++;
+      if (bySplit[wk.split]) {
+        bySplit[wk.split].sessions++;
+        if (st.isFull) bySplit[wk.split].fullCount++;
+        bySplit[wk.split].doneSets += st.totalSets;
+        bySplit[wk.split].plannedSets += st.plannedSets;
+      }
+    }
+    for (const sp of SPLIT_ORDER) {
+      const b = bySplit[sp];
+      b.pct = b.plannedSets > 0 ? Math.round((b.doneSets / b.plannedSets) * 100) : null;
+    }
+
+    // Consecutive most-recent workouts finished at 100%
+    const desc = [...list].sort(
+      (a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0)
+    );
+    let fullStreak = 0;
+    for (const wk of desc) {
+      if (summarizeWorkout(wk).isFull) fullStreak++;
+      else break;
+    }
+
+    const skippedSets = Math.max(0, plannedSets - doneSets);
+    const avgPct = plannedSets > 0 ? Math.round((doneSets / plannedSets) * 100) : null;
+    const fullRatePct = list.length > 0 ? Math.round((fullCount / list.length) * 100) : null;
+
+    return {
+      totalSessions: list.length,
+      fullCount,
+      partialCount,
+      missedCount,
+      doneSets,
+      plannedSets,
+      skippedSets,
+      avgPct,
+      fullRatePct,
+      fullStreak,
+      bySplit
     };
   }
 
@@ -744,6 +822,7 @@ window.Cadence.Utils = (function () {
     getNextSplit,
     getScheduledSplitForDate,
     summarizeWorkout,
+    computeCompletionStats,
     getLastExerciseLog,
     getExerciseBestScore,
     computeBMI,

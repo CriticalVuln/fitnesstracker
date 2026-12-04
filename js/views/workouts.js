@@ -22,7 +22,7 @@ window.Cadence.Views.Workouts = (function () {
   let expandedWalkDates = new Set();
   let templateSplit = 'push';
   let draft = null;
-  let logOpts = { inline: false, onDraftChange: null, onSaved: null };
+  let logOpts = { inline: false, onDraftChange: null, onSaved: null, onDiscarded: null };
 
   function hasDraftWork(d = draft) {
     const cur = d || Store.getDraft();
@@ -818,12 +818,22 @@ window.Cadence.Views.Workouts = (function () {
           </div>
         </div>
 
+        <!-- Live Completion Progress Bar -->
+        ${(() => {
+          const pctNow = stats.totalSets > 0 ? Math.round((stats.doneSets / stats.totalSets) * 100) : 0;
+          return `
+            <div class="wk-progress-track" role="progressbar" aria-valuenow="${pctNow}" aria-valuemin="0" aria-valuemax="100" aria-label="Workout set completion">
+              <div class="wk-progress-fill ${pctNow === 100 && stats.totalSets > 0 ? 'is-complete' : ''}" id="wk-progress-fill" style="width:${pctNow}%;background:${pctNow === 100 && stats.totalSets > 0 ? 'var(--olive)' : splitMeta.color};"></div>
+            </div>
+          `;
+        })()}
+
         <!-- Above-the-fold Quick Action Toolbar -->
         <div class="session-toolbar">
           <div class="session-toolbar-left">
             ${isInline ? `
               <span class="session-toolbar-meta tabular" id="wk-toolbar-meta" style="font-size:var(--text-xs);color:var(--ink-secondary);">
-                <strong>${stats.doneSets}/${stats.totalSets}</strong> sets checked · leave missed sets unchecked to record as skipped
+                <strong>${stats.doneSets}/${stats.totalSets}</strong> sets done (${stats.totalSets > 0 ? Math.round((stats.doneSets / stats.totalSets) * 100) : 0}%) · unchecked sets stay skipped
               </span>
             ` : `
               <h2 class="session-toolbar-title">Day ${dayNum} · ${U.escapeHtml(splitMeta.name)}</h2>
@@ -970,7 +980,7 @@ window.Cadence.Views.Workouts = (function () {
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border-hairline);">
             <div style="font-size:var(--text-sm);color:var(--ink-secondary);" class="tabular" id="wk-live-summary">
-              <strong>${stats.doneSets}/${stats.totalSets}</strong> sets checked
+              <strong>${stats.doneSets}/${stats.totalSets}</strong> sets done (${stats.totalSets > 0 ? Math.round((stats.doneSets / stats.totalSets) * 100) : 0}%)
               ${stats.volume > 0 ? ` · <strong>${U.fmtNumber(stats.volume)}</strong> ${U.escapeHtml(unit)} volume` : ''}
               ${stats.cardioMin > 0 ? ` · <strong>${stats.cardioMin}</strong> min cardio` : ''}
               <span id="wk-summary-dur">${recordedMinNow > 0 ? ` · <strong>${recordedMinNow}m</strong>` : ''}</span>
@@ -978,7 +988,11 @@ window.Cadence.Views.Workouts = (function () {
             <div style="display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap;">
               ${isEditingPast ? `<button type="button" class="btn btn-secondary" id="btn-cancel-edit-foot">Cancel</button>` : ''}
               <button type="button" class="btn btn-primary" id="btn-save-workout">
-                ${Icons.check} ${isEditingPast ? `Update ${U.escapeHtml(splitMeta.name)} session` : `Finish & save ${U.escapeHtml(splitMeta.name)}`}
+                ${Icons.check} ${isEditingPast
+                  ? `Update ${U.escapeHtml(splitMeta.name)} (${stats.doneSets}/${stats.totalSets})`
+                  : (stats.totalSets > 0 && stats.doneSets === stats.totalSets
+                      ? `Finish full ${U.escapeHtml(splitMeta.name)} (${stats.totalSets}/${stats.totalSets})`
+                      : `Finish & save (${stats.doneSets}/${stats.totalSets} done)`)}
               </button>
             </div>
           </div>
@@ -988,21 +1002,38 @@ window.Cadence.Views.Workouts = (function () {
 
     function updateSummaryAndPR(exIdx) {
       const st = computeDraftStats();
+      const pct = st.totalSets > 0 ? Math.round((st.doneSets / st.totalSets) * 100) : 0;
       const elSec = getDraftElapsedSec(draft);
       const elMin = elSec > 0 ? Math.max(1, Math.round(elSec / 60)) : 0;
       const sumEl = container.querySelector('#wk-live-summary');
       if (sumEl) {
         sumEl.innerHTML = `
-          <strong>${st.doneSets}/${st.totalSets}</strong> sets checked
+          <strong>${st.doneSets}/${st.totalSets}</strong> sets done (${pct}%)
           ${st.volume > 0 ? ` · <strong>${U.fmtNumber(st.volume)}</strong> ${U.escapeHtml(unit)} volume` : ''}
           ${st.cardioMin > 0 ? ` · <strong>${st.cardioMin}</strong> min cardio` : ''}
           <span id="wk-summary-dur">${elMin > 0 ? ` · <strong>${elMin}m</strong>` : ''}</span>
         `;
       }
+      const progFill = container.querySelector('#wk-progress-fill');
+      if (progFill) {
+        progFill.style.width = `${pct}%`;
+        progFill.style.background = pct === 100 && st.totalSets > 0 ? 'var(--olive)' : splitMeta.color;
+        progFill.classList.toggle('is-complete', pct === 100 && st.totalSets > 0);
+        if (progFill.parentElement) progFill.parentElement.setAttribute('aria-valuenow', String(pct));
+      }
+      const saveBtnEl = container.querySelector('#btn-save-workout');
+      if (saveBtnEl) {
+        const label = isEditingPast
+          ? `Update ${U.escapeHtml(splitMeta.name)} (${st.doneSets}/${st.totalSets})`
+          : (st.totalSets > 0 && st.doneSets === st.totalSets
+              ? `Finish full ${U.escapeHtml(splitMeta.name)} (${st.totalSets}/${st.totalSets})`
+              : `Finish & save (${st.doneSets}/${st.totalSets} done)`);
+        saveBtnEl.innerHTML = `${Icons.check} ${label}`;
+      }
       if (isInline) {
         const metaEl = container.querySelector('#wk-toolbar-meta');
         if (metaEl) {
-          metaEl.innerHTML = `<strong>${st.doneSets}/${st.totalSets}</strong> sets checked · leave missed sets unchecked to record as skipped`;
+          metaEl.innerHTML = `<strong>${st.doneSets}/${st.totalSets}</strong> sets done (${pct}%) · unchecked sets stay skipped`;
         }
       }
       if (exIdx !== undefined) {
@@ -1480,14 +1511,14 @@ window.Cadence.Views.Workouts = (function () {
         UI.toast('Add at least one exercise before saving.', 'x');
         return;
       }
-      const saveExercises = (mode) => {
-        // mode: 'as_logged' preserves done:true/false per set; 'all_done' marks every set done:true
+      const saveExercises = () => {
+        // Always preserves exact per-set done:true/false — never auto-marks unchecked sets as done
         commitActiveSetTimer(draft);
         const cleaned = draft.exercises.map(ex => ({
           ...ex,
           sets: ex.sets.map(s => ({
             ...s,
-            done: mode === 'all_done' ? true : Boolean(s.done)
+            done: Boolean(s.done)
           }))
         })).filter(ex => ex.sets.length > 0);
 
@@ -1502,6 +1533,7 @@ window.Cadence.Views.Workouts = (function () {
         const recordedMin = elapsedSec > 0 ? Math.max(1, Math.round(elapsedSec / 60)) : 0;
         const doneCount = cleaned.reduce((sum, ex) => sum + ex.sets.filter(s => s.done).length, 0);
         const plannedCount = cleaned.reduce((sum, ex) => sum + ex.sets.length, 0);
+        const pct = plannedCount > 0 ? Math.round((doneCount / plannedCount) * 100) : 0;
         const payload = {
           id: recordId,
           date: draft.date,
@@ -1520,50 +1552,87 @@ window.Cadence.Views.Workouts = (function () {
           if (logOpts.onSaved) logOpts.onSaved({ wasEditing: true, split: savedSplit, doneCount, plannedCount, recordedMin });
           history.replaceState(null, '', '#/progress?tab=history');
           Store.addWorkout(payload);
-          UI.toast(`Updated ${U.SPLIT_META[savedSplit].name} (${doneCount}/${plannedCount} sets done)`);
+          UI.toast(`Updated ${U.SPLIT_META[savedSplit].name} (${doneCount}/${plannedCount} sets · ${pct}%)`);
         } else {
           if (logOpts.onSaved) logOpts.onSaved({ wasEditing: false, split: savedSplit, doneCount, plannedCount, recordedMin });
           history.replaceState(null, '', '#/today');
           Store.addWorkout(payload);
           const durSuffix = recordedMin > 0 ? ` · ${recordedMin}m` : '';
-          UI.toast(doneCount < plannedCount
-            ? `${U.SPLIT_META[savedSplit].name} saved (${doneCount}/${plannedCount} sets${durSuffix})`
-            : `${U.SPLIT_META[savedSplit].name} session saved${durSuffix}!`);
+          UI.toast(doneCount === plannedCount
+            ? `Full ${U.SPLIT_META[savedSplit].name} workout saved (100%${durSuffix})!`
+            : (doneCount === 0
+                ? `${U.SPLIT_META[savedSplit].name} logged as skipped (0/${plannedCount})`
+                : `${U.SPLIT_META[savedSplit].name} saved (${doneCount}/${plannedCount} sets · ${pct}%${durSuffix})`));
         }
       };
 
-      const totalSets = draft.exercises.reduce((s, ex) => s + ex.sets.length, 0);
-      const doneSets = draft.exercises.reduce((s, ex) => s + ex.sets.filter(x => x.done).length, 0);
-      const skippedSets = totalSets - doneSets;
+      const previewSummary = U.summarizeWorkout({
+        exercises: draft.exercises.map(ex => ({
+          ...ex,
+          sets: (ex.sets || []).map(s => ({ ...s, done: Boolean(s.done) }))
+        }))
+      });
+      const totalSets = previewSummary.plannedSets;
+      const doneSets = previewSummary.totalSets;
+      const skippedSets = previewSummary.skippedSets;
+      const pct = previewSummary.completionPct;
 
-      if (isEditingPast) {
-        saveExercises('as_logged');
-      } else if (doneSets === totalSets) {
-        saveExercises('all_done');
+      if (isEditingPast || (totalSets > 0 && doneSets === totalSets)) {
+        saveExercises();
       } else if (doneSets === 0) {
         UI.openModal({
-          title: 'No sets checked off yet',
-          bodyHtml: `<p style="font-size:var(--text-sm);color:var(--ink-secondary);line-height:1.6;">Check off the sets you completed so skipped sets are tracked accurately, or mark all <strong>${totalSets} sets</strong> done and save.</p>`,
+          title: 'No sets checked off',
+          bodyHtml: `
+            <p style="font-size:var(--text-sm);color:var(--ink-secondary);line-height:1.6;">
+              Unchecked sets are <strong>never</strong> marked done automatically. Tap <strong>✓</strong> on each set you completed to track consistency honestly, discard this session, or log it as missed (<strong>0/${totalSets}</strong> sets).
+            </p>
+          `,
           footerHtml: `
-            <button type="button" class="btn btn-secondary" data-modal-close>Keep editing</button>
-            <button type="button" class="btn btn-primary" data-save-all>Mark all done (${totalSets})</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-discard-zero style="margin-right:auto;color:var(--fig);">Discard</button>
+            <button type="button" class="btn btn-secondary" data-save-missed>Log as skipped (0/${totalSets})</button>
+            <button type="button" class="btn btn-primary" data-modal-close>Keep editing</button>
           `,
           onMount(card, close) {
-            card.querySelector('[data-save-all]').addEventListener('click', () => { close(); saveExercises('all_done'); });
+            card.querySelector('[data-save-missed]').addEventListener('click', () => {
+              close();
+              saveExercises();
+            });
+            card.querySelector('[data-discard-zero]').addEventListener('click', () => {
+              close();
+              discardDraft(app);
+              if (logOpts.onDiscarded) logOpts.onDiscarded();
+              UI.toast('Active workout discarded');
+            });
           }
         });
       } else {
+        const exParts = [];
+        if (previewSummary.doneExercises > 0) exParts.push(`${previewSummary.doneExercises} completed`);
+        if (previewSummary.partialExercises > 0) exParts.push(`${previewSummary.partialExercises} partial`);
+        if (previewSummary.skippedExercises > 0) exParts.push(`${previewSummary.skippedExercises} skipped`);
         UI.openModal({
-          title: 'Finish & save workout',
-          bodyHtml: `<p style="font-size:var(--text-sm);color:var(--ink-secondary);line-height:1.6;">You completed <strong>${doneSets} of ${totalSets}</strong> sets (<strong>${skippedSets}</strong> unchecked). Saving as logged keeps unchecked sets marked as skipped in History without counting them toward volume or PRs.</p>`,
+          title: 'Finish partial workout?',
+          bodyHtml: `
+            <div class="stack-sm">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:var(--text-sm);" class="tabular">
+                <strong>${doneSets} of ${totalSets} sets done</strong>
+                <span class="badge badge-honey">${pct}% complete</span>
+              </div>
+              <div class="wk-progress-track">
+                <div class="wk-progress-fill" style="width:${pct}%;background:var(--honey);"></div>
+              </div>
+              ${exParts.length ? `<div style="font-size:var(--text-xs);color:var(--ink-muted);" class="tabular">Exercises (${previewSummary.totalExercises}): ${U.escapeHtml(exParts.join(' · '))}</div>` : ''}
+              <p style="font-size:var(--text-sm);color:var(--ink-secondary);line-height:1.6;">
+                The remaining <strong>${skippedSets} unchecked ${skippedSets === 1 ? 'set' : 'sets'}</strong> will stay saved as <strong>skipped</strong> so your workout completion consistency stays accurate (they won't count toward lifted volume or PRs).
+              </p>
+            </div>
+          `,
           footerHtml: `
             <button type="button" class="btn btn-secondary" data-modal-close>Keep editing</button>
-            <button type="button" class="btn btn-secondary" data-save-all>Mark all done (${totalSets})</button>
-            <button type="button" class="btn btn-primary" data-save-logged>Save as logged (${doneSets}/${totalSets})</button>
+            <button type="button" class="btn btn-primary" data-save-logged>Finish &amp; save (${doneSets}/${totalSets})</button>
           `,
           onMount(card, close) {
-            card.querySelector('[data-save-logged]').addEventListener('click', () => { close(); saveExercises('as_logged'); });
-            card.querySelector('[data-save-all]').addEventListener('click', () => { close(); saveExercises('all_done'); });
+            card.querySelector('[data-save-logged]').addEventListener('click', () => { close(); saveExercises(); });
           }
         });
       }
@@ -1911,7 +1980,7 @@ window.Cadence.Views.Workouts = (function () {
             <button type="button" class="${historyFilter === 'all' ? 'is-active' : ''}" data-hfilter="all">All (${state.workouts.length})</button>
             ${U.SPLIT_ORDER.map(sp => {
               const cnt = state.workouts.filter(w => w.split === sp).length;
-              return `<button type="button" class="${historyFilter === sp ? 'is-active' : ''}" data-hfilter="${sp}">${U.escapeHtml(sp === 'core' ? 'Core / Cardio' : U.SPLIT_META[sp].name)} (${cnt})</button>`;
+              return `<button type="button" class="${historyFilter === sp ? 'is-active' : ''}" data-hfilter="${sp}">${U.escapeHtml(sp === 'core' ? 'Core' : U.SPLIT_META[sp].name)} (${cnt})</button>`;
             }).join('')}
           </div>
         </div>
@@ -1930,23 +1999,37 @@ window.Cadence.Views.Workouts = (function () {
               const setLabel = st.skippedSets > 0
                 ? `${st.totalSets}/${st.plannedSets} sets done`
                 : `${st.totalSets} sets`;
-              const bits = [`${wk.exercises.length} exercises`, setLabel];
+              const exLabel = st.skippedSets > 0
+                ? `${st.doneExercises}/${st.totalExercises} exercises finished`
+                : `${wk.exercises.length} exercises`;
+              const bits = [exLabel, setLabel];
               if (st.totalVolume > 0) bits.push(`${U.fmtNumber(st.totalVolume)} ${unit}`);
               if (st.totalCardioMin > 0) bits.push(`${st.totalCardioMin} min cardio`);
               if (wk.durationMin) bits.push(`${wk.durationMin}m`);
+              const compBadge = st.isFull
+                ? `<span class="badge badge-olive tabular" style="font-size:0.64rem;padding:2px 7px;">Full · 100%</span>`
+                : (st.isMissed
+                    ? `<span class="badge badge-fig tabular" style="font-size:0.64rem;padding:2px 7px;">0% · Missed</span>`
+                    : `<span class="badge badge-honey tabular" style="font-size:0.64rem;padding:2px 7px;">${st.completionPct}% · ${st.skippedSets} skipped</span>`);
+              const barColor = st.isFull ? 'var(--olive)' : (st.isMissed ? 'var(--fig)' : 'var(--honey)');
               return `
                 <article class="history-card">
                   <button type="button" class="history-head" data-toggle-hist="${wk.id}" aria-expanded="${open}">
-                    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;min-width:0;">
+                    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;min-width:0;flex:1;">
                       ${UI.splitBadgeHtml(wk.split)}
-                      <div style="min-width:0;">
+                      <div style="min-width:0;flex:1;">
                         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:650;font-size:var(--text-sm);color:var(--ink-primary);">
                           <span>${U.escapeHtml(U.formatDateMedium(wk.date))}</span>
-                          ${st.skippedSets > 0 ? `<span class="badge badge-neutral" style="font-size:0.65rem;padding:2px 7px;">${st.skippedSets} skipped</span>` : ''}
+                          ${compBadge}
                         </div>
                         <div style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:2px;" class="tabular">
                           ${U.escapeHtml(bits.join(' · '))}
                         </div>
+                        ${!st.isFull ? `
+                          <div class="history-comp-track" aria-hidden="true">
+                            <div class="history-comp-fill" style="width:${st.completionPct}%;background:${barColor};"></div>
+                          </div>
+                        ` : ''}
                       </div>
                     </div>
                     <span style="width:18px;height:18px;color:var(--ink-muted);transition:transform 180ms;transform:rotate(${open ? 180 : 0}deg);">${Icons.chevronDown}</span>
@@ -1957,7 +2040,11 @@ window.Cadence.Views.Workouts = (function () {
                       ${wk.note ? `<p style="font-size:var(--text-xs);color:var(--ink-secondary);font-style:italic;padding:12px 0 4px;">“${U.escapeHtml(wk.note)}”</p>` : ''}
                       <div>
                         ${wk.exercises.map(ex => {
-                          const chipsHtml = (ex.sets || []).map(s => {
+                          const exSets = ex.sets || [];
+                          const exDone = exSets.filter(s => s.done !== false).length;
+                          const allSkipped = exSets.length > 0 && exDone === 0;
+                          const partSkipped = exDone > 0 && exDone < exSets.length;
+                          const chipsHtml = exSets.map(s => {
                             const isSkipped = s.done === false;
                             let txt = '';
                             if (ex.type === 'cardio') {
@@ -1975,9 +2062,12 @@ window.Cadence.Views.Workouts = (function () {
                           }).join('<span style="color:var(--border-strong);">·</span>');
                           return `
                             <div class="history-ex-item">
-                              <div>
-                                <strong style="color:var(--ink-primary);">${U.escapeHtml(ex.name)}</strong>
-                                ${ex.muscle ? `<span style="font-size:0.72rem;color:var(--ink-muted);margin-left:6px;">${U.escapeHtml(ex.muscle)}</span>` : ''}
+                              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                <strong style="color:${allSkipped ? 'var(--ink-muted)' : 'var(--ink-primary)'};${allSkipped ? 'text-decoration:line-through;' : ''}">${U.escapeHtml(ex.name)}</strong>
+                                ${ex.muscle ? `<span style="font-size:0.72rem;color:var(--ink-muted);">${U.escapeHtml(ex.muscle)}</span>` : ''}
+                                ${allSkipped
+                                  ? `<span class="badge badge-neutral" style="font-size:0.6rem;padding:1px 6px;">Skipped</span>`
+                                  : (partSkipped ? `<span class="badge badge-honey tabular" style="font-size:0.6rem;padding:1px 6px;">${exDone}/${exSets.length}</span>` : '')}
                               </div>
                               <div class="set-chip-list tabular" style="font-size:var(--text-xs);">${chipsHtml}</div>
                             </div>
@@ -2615,7 +2705,8 @@ window.Cadence.Views.Workouts = (function () {
     logOpts = {
       inline: true,
       onDraftChange: opts.onDraftChange || null,
-      onSaved: opts.onSaved || null
+      onSaved: opts.onSaved || null,
+      onDiscarded: opts.onDiscarded || null
     };
     ensureDraft(opts.split || fallbackSplit);
     renderLogTab(container, state, app);

@@ -47,7 +47,18 @@ window.Cadence.Views.Progress = (function () {
     const weightSet = new Set(weights.map(w => w.date));
     const wkMap = {};
     for (const wk of workouts) {
-      wkMap[wk.date] = wk.split;
+      const st = U.summarizeWorkout(wk);
+      const prev = wkMap[wk.date];
+      if (!prev || st.completionPct >= prev.completionPct) {
+        wkMap[wk.date] = {
+          split: wk.split,
+          isFull: st.isFull,
+          isMissed: st.isMissed,
+          completionPct: st.completionPct,
+          totalSets: st.totalSets,
+          plannedSets: st.plannedSets
+        };
+      }
     }
     const actMap = {};
     for (const a of activities || []) {
@@ -64,18 +75,23 @@ window.Cadence.Views.Progress = (function () {
     for (let i = 0; i < 12 * 7; i++) {
       const dk = U.addDays(startMonday, i);
       const isFuture = dk > today;
-      const sp = wkMap[dk];
+      const wkInfo = wkMap[dk];
+      const sp = wkInfo ? wkInfo.split : null;
       const weighed = weightSet.has(dk);
       const dayActs = actMap[dk] || [];
       const dayActSum = dayActs.length ? U.summarizeActivities(dayActs) : null;
       let cls = 'heatmap-cell';
       if (isFuture) cls += ' is-future';
-      else if (sp) cls += ` lvl-${sp}`;
+      else if (sp) cls += ` lvl-${sp}${wkInfo.isFull ? '' : ' is-partial'}`;
       else if (dayActSum) cls += ' lvl-walk';
       else if (weighed) cls += ' lvl-weigh';
 
       const tipParts = [U.formatDateMedium(dk)];
-      if (sp) tipParts.push(`${U.SPLIT_META[sp].name} workout`);
+      if (sp) {
+        tipParts.push(wkInfo.isFull
+          ? `${U.SPLIT_META[sp].name} workout (100%)`
+          : `${U.SPLIT_META[sp].name} · ${wkInfo.totalSets}/${wkInfo.plannedSets} sets (${wkInfo.completionPct}%)`);
+      }
       if (dayActSum) tipParts.push(`${U.formatActivityCounts(dayActSum.walks, dayActSum.runs)} (${dayActSum.totalMin}m)`);
       if (weighed) tipParts.push('Weighed in');
       if (!sp && !dayActSum && !weighed && !isFuture) tipParts.push('Rest / no log');
@@ -213,6 +229,20 @@ window.Cadence.Views.Progress = (function () {
       totalCardioMin += st.totalCardioMin;
     }
     const totalSessions = periodWorkouts.length;
+    const comp = U.computeCompletionStats(periodWorkouts);
+    const allComp = U.computeCompletionStats(workouts);
+    const compTone = comp.avgPct === null ? 'neutral' : (comp.avgPct >= 90 ? 'olive' : (comp.avgPct >= 70 ? 'honey' : 'fig'));
+    const completionPoints = [...periodWorkouts]
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || 0) - (b.createdAt || 0))
+      .map(wk => {
+        const st = U.summarizeWorkout(wk);
+        const spName = U.SPLIT_META[wk.split] ? U.SPLIT_META[wk.split].name : wk.split;
+        return {
+          date: wk.date,
+          value: st.completionPct,
+          detail: `${spName} · ${st.totalSets}/${st.plannedSets} sets (${st.doneExercises}/${st.totalExercises} exercises full)${st.skippedSets > 0 ? ` · ${st.skippedSets} skipped` : ''}`
+        };
+      });
 
     const catalog = gatherExerciseCatalog(workouts);
     if (!selectedExercise || !catalog.find(c => c.key === selectedExercise)) {
@@ -474,14 +504,24 @@ window.Cadence.Views.Progress = (function () {
         <!-- Summary Row -->
         <section class="grid-4">
           <div class="stat-card">
-            <div class="stat-label">Sessions completed</div>
+            <div class="stat-label">Workouts logged</div>
             <div class="stat-value tabular">${totalSessions}</div>
-            <div class="stat-meta">${period === '30' ? 'In last 30 days' : 'Total logged'}</div>
+            <div class="stat-meta tabular">
+              ${totalSessions === 0
+                ? (period === '30' ? 'In last 30 days' : 'Total logged')
+                : (comp.partialCount > 0 || comp.missedCount > 0
+                    ? `${comp.fullCount} full · ${comp.partialCount} partial${comp.missedCount ? ` · ${comp.missedCount} missed` : ''}`
+                    : `All ${comp.fullCount} finished 100%`)}
+            </div>
           </div>
           <div class="stat-card">
             <div class="stat-label">Working sets</div>
             <div class="stat-value tabular">${U.fmtNumber(totalSets)}</div>
-            <div class="stat-meta">${totalSessions ? `~${Math.round(totalSets / totalSessions)} sets / session` : '—'}</div>
+            <div class="stat-meta tabular">
+              ${comp.skippedSets > 0
+                ? `of ${U.fmtNumber(comp.plannedSets)} planned (${comp.skippedSets} skipped)`
+                : (totalSessions ? `~${Math.round(totalSets / totalSessions)} sets / session` : '—')}
+            </div>
           </div>
           <div class="stat-card">
             <div class="stat-label">Lifted volume</div>
@@ -493,6 +533,83 @@ window.Cadence.Views.Progress = (function () {
             <div class="stat-value tabular">${U.round1(totalCardioMin)}<span class="unit">min</span></div>
             <div class="stat-meta tabular">${actSum.totalMin > 0 ? `+ ${actSum.totalMin}m daily walks/runs` : 'From Core / Cardio days'}</div>
           </div>
+        </section>
+
+        <!-- Workout Completion & Follow-Through Consistency -->
+        <section class="card" aria-label="Workout completion consistency">
+          <div class="card-header">
+            <div>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <h2 class="card-title">Workout completion</h2>
+                ${comp.avgPct !== null ? `<span class="badge badge-${compTone} tabular">${comp.avgPct}% sets done</span>` : ''}
+              </div>
+              <div style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:2px;">
+                How consistently you finish every planned set &amp; exercise (${period === '30' ? 'last 30 days' : 'all time'})
+              </div>
+            </div>
+            <a href="#/progress?tab=history" class="card-link" style="font-size:var(--text-xs);">Review sessions ${Icons.arrowRight}</a>
+          </div>
+
+          ${totalSessions === 0 ? `
+            <div class="empty-state" style="padding:28px 16px;">
+              <div style="font-size:var(--text-sm);">Log a workout on <a href="#/today" style="color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px;">Today</a> to track full vs partial session consistency.</div>
+            </div>
+          ` : `
+            <div class="completion-metrics">
+              <div class="completion-metric">
+                <div class="completion-metric-label">Avg set completion</div>
+                <div class="completion-metric-val tabular">${comp.avgPct}%</div>
+                <div class="completion-metric-sub tabular">${comp.doneSets}/${comp.plannedSets} sets${comp.skippedSets > 0 ? ` · ${comp.skippedSets} skipped` : ' · none skipped'}</div>
+              </div>
+              <div class="completion-metric">
+                <div class="completion-metric-label">Full workouts (100%)</div>
+                <div class="completion-metric-val tabular">${comp.fullCount}<span style="font-size:0.95rem;color:var(--ink-muted);font-weight:500;"> / ${comp.totalSessions}</span></div>
+                <div class="completion-metric-sub tabular">${comp.fullRatePct}% finished completely${comp.partialCount ? ` · ${comp.partialCount} partial` : ''}${comp.missedCount ? ` · ${comp.missedCount} missed` : ''}</div>
+              </div>
+              <div class="completion-metric">
+                <div class="completion-metric-label">Full-workout streak</div>
+                <div class="completion-metric-val tabular">${allComp.fullStreak}</div>
+                <div class="completion-metric-sub">${allComp.fullStreak === 0 ? 'Finish next session at 100% to start' : `consecutive 100% ${allComp.fullStreak === 1 ? 'workout' : 'workouts'}`}</div>
+              </div>
+            </div>
+
+            <div class="completion-layout">
+              <div style="min-width:0;">
+                <div style="font-size:0.72rem;font-weight:600;color:var(--ink-muted);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px;">
+                  Completion % by session
+                </div>
+                <div id="completion-trend-mount"></div>
+              </div>
+              <div class="completion-splits">
+                <div style="font-size:0.72rem;font-weight:600;color:var(--ink-muted);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:4px;">
+                  By split
+                </div>
+                ${U.SPLIT_ORDER.map(sp => {
+                  const m = U.SPLIT_META[sp];
+                  const b = comp.bySplit[sp];
+                  const pct = b.pct !== null ? b.pct : 0;
+                  return `
+                    <div class="comp-split-row">
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--text-xs);">
+                        <span style="display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--ink-primary);">
+                          <span style="width:7px;height:7px;border-radius:50%;background:${m.color};"></span>
+                          ${U.escapeHtml(sp === 'core' ? 'Core / Cardio' : m.name)}
+                        </span>
+                        <span class="tabular" style="color:var(--ink-secondary);">
+                          ${b.sessions > 0
+                            ? `<strong style="color:var(--ink-primary);">${pct}%</strong> · ${b.fullCount}/${b.sessions} full`
+                            : 'No logs'}
+                        </span>
+                      </div>
+                      <div class="wk-progress-track" style="height:6px;margin-top:5px;">
+                        <div class="wk-progress-fill" style="width:${b.sessions > 0 ? pct : 0}%;background:${m.color};opacity:${b.sessions > 0 ? 0.9 : 0};"></div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `}
         </section>
 
         ${actSum.count > 0 ? `
@@ -572,6 +689,7 @@ window.Cadence.Views.Progress = (function () {
               <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;background:var(--split-pull);"></span>Pull</span>
               <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;background:var(--split-legs);"></span>Legs</span>
               <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;background:var(--split-core);"></span>Core</span>
+              <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;border:1.5px dashed var(--ink-muted);opacity:0.65;"></span>Partial</span>
             </div>
           </div>
           ${buildHeatmapHtml(weights, workouts, activities)}
@@ -724,6 +842,18 @@ window.Cadence.Views.Progress = (function () {
         </section>
       </div>
     `;
+
+    const compChartEl = mount.querySelector('#completion-trend-mount');
+    if (compChartEl && completionPoints.length) {
+      Charts.renderExerciseChart(compChartEl, completionPoints, {
+        color: '#637348',
+        unitLabel: '%',
+        metricLabel: 'Completed',
+        fixedMin: 0,
+        fixedMax: 100,
+        refLine: 100
+      });
+    }
 
     Charts.renderSplitDonut(mount.querySelector('#split-donut-mount'), splitCounts);
     Charts.renderWeeklyBarsChart(mount.querySelector('#weekly-bars-mount'), weeklyBars);

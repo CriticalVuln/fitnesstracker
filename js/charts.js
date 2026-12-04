@@ -349,7 +349,14 @@ window.Cadence.Charts = (function () {
   }
 
   /* ---- 2. Exercise Progression Line Chart ---- */
-  function renderExerciseChart(container, points, { color = '#c85a32', unitLabel = 'lbs', metricLabel = 'Est. 1RM' }) {
+  function renderExerciseChart(container, points, {
+    color = '#c85a32',
+    unitLabel = 'lbs',
+    metricLabel = 'Est. 1RM',
+    fixedMin = null,
+    fixedMax = null,
+    refLine = null
+  }) {
     if (!container) return;
     if (!points || !points.length) {
       container.innerHTML = `<div class="empty-state" style="padding:36px 16px;"><span style="font-size:var(--text-sm);">Log at least one session with this exercise to view its progression.</span></div>`;
@@ -363,17 +370,21 @@ window.Cadence.Charts = (function () {
     const plotH = H - pad.top - pad.bottom;
 
     const vals = points.map(p => p.value);
-    let minV = Math.min(...vals);
-    let maxV = Math.max(...vals);
-    if (maxV - minV < 1) {
-      minV = Math.max(0, minV - 5);
-      maxV += 5;
-    } else {
-      const m = (maxV - minV) * 0.18;
-      minV = Math.max(0, minV - m);
-      maxV += m;
+    let minV = fixedMin !== null ? fixedMin : Math.min(...vals);
+    let maxV = fixedMax !== null ? fixedMax : Math.max(...vals);
+    if (fixedMin === null && fixedMax === null) {
+      if (maxV - minV < 1) {
+        minV = Math.max(0, minV - 5);
+        maxV += 5;
+      } else {
+        const m = (maxV - minV) * 0.18;
+        minV = Math.max(0, minV - m);
+        maxV += m;
+      }
     }
-    const { lo, hi, ticks } = niceTicks(minV, maxV, 4);
+    const { lo, hi, ticks } = fixedMin !== null && fixedMax !== null && fixedMin === 0 && fixedMax === 100
+      ? { lo: 0, hi: 100, ticks: [0, 25, 50, 75, 100] }
+      : niceTicks(minV, maxV, 4);
     const gradId = `egrad_${Math.random().toString(36).slice(2, 7)}`;
 
     const pts = points.map((p, idx) => ({
@@ -400,12 +411,18 @@ window.Cadence.Charts = (function () {
           </defs>
           ${ticks.map(t => {
             const y = pad.top + ((hi - t) / (hi - lo)) * plotH;
-            const lbl = t >= 1000 ? `${(t / 1000).toFixed(1)}k` : (Number.isInteger(t) ? t : t.toFixed(1));
+            const baseLbl = t >= 1000 ? `${(t / 1000).toFixed(1)}k` : (Number.isInteger(t) ? t : t.toFixed(1));
+            const lbl = unitLabel === '%' ? `${baseLbl}%` : baseLbl;
             return `
               <line x1="${pad.left}" x2="${pad.left + plotW}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#ebe1d2" stroke-width="1" />
               <text x="${pad.left - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#8c7b6b" font-size="10.8" style="font-variant-numeric:tabular-nums;">${lbl}</text>
             `;
           }).join('')}
+
+          ${refLine !== null && refLine >= lo && refLine <= hi ? (() => {
+            const ry = pad.top + ((hi - refLine) / (hi - lo)) * plotH;
+            return `<line x1="${pad.left}" x2="${pad.left + plotW}" y1="${ry.toFixed(1)}" y2="${ry.toFixed(1)}" stroke="${color}" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.45" />`;
+          })() : ''}
 
           ${areaPath ? `<path d="${areaPath}" fill="url(#${gradId})" />` : ''}
           ${pts.length >= 2 ? `<path d="${linePath}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" />` : ''}
@@ -415,7 +432,7 @@ window.Cadence.Charts = (function () {
           `).join('')}
 
           ${pts.map((p, i) => {
-            if (i !== 0 && i !== pts.length - 1 && i % labelStep !== 0) return '';
+            if (i !== 0 && i !== pts.length - 1 && (i % labelStep !== 0 || (pts[pts.length - 1].x - p.x) < 64)) return '';
             return `<text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'}" fill="#8c7b6b" font-size="10.5">${U.escapeHtml(U.formatDateShort(p.data.date))}</text>`;
           }).join('')}
 
@@ -452,9 +469,10 @@ window.Cadence.Charts = (function () {
       hoverDot.setAttribute('opacity', '1');
 
       const valText = Number.isInteger(nearest.data.value) ? nearest.data.value.toLocaleString() : nearest.data.value.toFixed(1);
+      const valSuffix = unitLabel === '%' ? '%' : ` ${U.escapeHtml(unitLabel)}`;
       tooltip.innerHTML = `
         <div class="chart-tooltip-date">${U.escapeHtml(U.formatDateMedium(nearest.data.date))}</div>
-        <div class="chart-tooltip-row"><span>${U.escapeHtml(metricLabel)}</span><strong class="tabular">${valText} ${U.escapeHtml(unitLabel)}</strong></div>
+        <div class="chart-tooltip-row"><span>${U.escapeHtml(metricLabel)}</span><strong class="tabular">${valText}${valSuffix}</strong></div>
         ${nearest.data.detail ? `<div class="chart-tooltip-note" style="font-style:normal;">${U.escapeHtml(nearest.data.detail)}</div>` : ''}
       `;
       tooltip.classList.add('is-visible');
@@ -614,7 +632,7 @@ window.Cadence.Charts = (function () {
           `).join('') : ''}
 
           ${pPts.map((p, i) => {
-            if (i !== 0 && i !== pPts.length - 1 && i % labelStep !== 0) return '';
+            if (i !== 0 && i !== pPts.length - 1 && (i % labelStep !== 0 || (pPts[pPts.length - 1].x - p.x) < 64)) return '';
             return `<text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === pPts.length - 1 ? 'end' : 'middle'}" fill="#8c7b6b" font-size="10.5">${U.escapeHtml(U.formatDateShort(p.data.date))}</text>`;
           }).join('')}
 

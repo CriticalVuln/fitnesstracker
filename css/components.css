@@ -775,6 +775,14 @@ input[type="number"] {
   background: var(--accent);
 }
 
+.rhythm-walk-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--clay);
+  opacity: 0.78;
+}
+
 .rhythm-split-chip {
   font-size: 0.62rem;
   font-weight: 700;
@@ -1487,6 +1495,121 @@ input[type="number"] {
 }
 
 /* ==========================================================================
+   Daily Walks & Runs (Lightweight, Grouped-by-Day Movement Log)
+   ========================================================================== */
+
+.movement-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 20px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-xs);
+  flex-wrap: wrap;
+}
+
+.movement-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+
+.movement-strip-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--clay-soft);
+  color: var(--clay);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.movement-strip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.preset-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.preset-chip {
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-soft);
+  color: var(--ink-secondary);
+  transition: all var(--dur-fast) var(--ease-out);
+}
+
+.preset-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.preset-chip.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-active);
+}
+
+.badge-walk {
+  background: var(--clay-soft);
+  color: var(--clay);
+  border: 1px solid #e4cfc0;
+}
+
+.badge-run {
+  background: var(--accent-soft);
+  color: var(--accent-active);
+  border: 1px solid var(--split-push-border);
+}
+
+.activity-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid rgba(233, 223, 209, 0.6);
+  flex-wrap: wrap;
+}
+
+.activity-sub-row:last-child {
+  border-bottom: none;
+}
+
+.activity-inline-grid {
+  display: grid;
+  grid-template-columns: 110px 118px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+
+@media (max-width: 720px) {
+  .activity-inline-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .activity-inline-grid .act-note-field,
+  .activity-inline-grid .act-submit-wrap {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ==========================================================================
    Page 4: PROGRESS (Heatmap, Donut, PRs)
    ========================================================================== */
 
@@ -1519,6 +1642,7 @@ input[type="number"] {
 }
 
 .heatmap-cell.lvl-weigh { background: #e8ceb3; border-color: #dab894; }
+.heatmap-cell.lvl-walk { background: #d4a67d; border-color: #c28f64; }
 .heatmap-cell.lvl-push { background: var(--split-push); border-color: var(--split-push); }
 .heatmap-cell.lvl-pull { background: var(--split-pull); border-color: var(--split-pull); }
 .heatmap-cell.lvl-legs { background: var(--split-legs); border-color: var(--split-legs); }
@@ -1915,6 +2039,42 @@ input[type="number"] {
 
   .rhythm-day {
     padding: 9px 2px;
+    overflow: hidden;
+  }
+
+  .rhythm-indicators {
+    gap: 2.5px;
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 100%;
+    padding: 0 2px;
+  }
+
+  .rhythm-weigh-dot {
+    width: 6px;
+    height: 6px;
+  }
+
+  .rhythm-walk-dot {
+    width: 5px;
+    height: 5px;
+  }
+
+  .rhythm-split-chip {
+    font-size: 0.56rem;
+    padding: 1px 4px;
+  }
+
+  .movement-strip {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 14px 16px;
+  }
+
+  .movement-strip-actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 
   .set-row {
@@ -1951,5 +2111,15 @@ input[type="number"] {
 
   .timer-divider {
     display: none;
+  }
+
+  .segmented {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .segmented button {
+    padding: 6px 10px;
+    font-size: 0.72rem;
   }
 }

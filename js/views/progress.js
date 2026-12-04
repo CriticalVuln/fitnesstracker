@@ -39,12 +39,17 @@ window.Cadence.Views.Progress = (function () {
     return [...map.values()];
   }
 
-  function buildHeatmapHtml(weights, workouts) {
+  function buildHeatmapHtml(weights, workouts, activities) {
     const today = U.todayKey();
     const weightSet = new Set(weights.map(w => w.date));
     const wkMap = {};
     for (const wk of workouts) {
       wkMap[wk.date] = wk.split;
+    }
+    const actMap = {};
+    for (const a of activities || []) {
+      if (!actMap[a.date]) actMap[a.date] = [];
+      actMap[a.date].push(a);
     }
 
     // 12 weeks ending on the Sunday of this week
@@ -58,15 +63,19 @@ window.Cadence.Views.Progress = (function () {
       const isFuture = dk > today;
       const sp = wkMap[dk];
       const weighed = weightSet.has(dk);
+      const dayActs = actMap[dk] || [];
+      const dayActSum = dayActs.length ? U.summarizeActivities(dayActs) : null;
       let cls = 'heatmap-cell';
       if (isFuture) cls += ' is-future';
       else if (sp) cls += ` lvl-${sp}`;
+      else if (dayActSum) cls += ' lvl-walk';
       else if (weighed) cls += ' lvl-weigh';
 
       const tipParts = [U.formatDateMedium(dk)];
       if (sp) tipParts.push(`${U.SPLIT_META[sp].name} workout`);
+      if (dayActSum) tipParts.push(`${U.formatActivityCounts(dayActSum.walks, dayActSum.runs)} (${dayActSum.totalMin}m)`);
       if (weighed) tipParts.push('Weighed in');
-      if (!sp && !weighed && !isFuture) tipParts.push('Rest / no log');
+      if (!sp && !dayActSum && !weighed && !isFuture) tipParts.push('Rest / no log');
 
       cells.push(`<div class="${cls}" title="${U.escapeHtml(tipParts.join(' · '))}"></div>`);
     }
@@ -120,6 +129,7 @@ window.Cadence.Views.Progress = (function () {
   function render(mount) {
     const state = Store.getState();
     const { weights, workouts, settings } = state;
+    const activities = state.activities || [];
     const unit = settings.unit;
     const dUnit = U.distUnit(unit);
     const today = U.todayKey();
@@ -128,6 +138,11 @@ window.Cadence.Views.Progress = (function () {
     const periodWorkouts = period === '30'
       ? workouts.filter(w => w.date >= cutoff30)
       : workouts;
+
+    const periodActivities = period === '30'
+      ? activities.filter(a => a.date >= cutoff30)
+      : activities;
+    const actSum = U.summarizeActivities(periodActivities);
 
     const splitCounts = { push: 0, pull: 0, legs: 0, core: 0 };
     let totalVolume = 0;
@@ -298,9 +313,29 @@ window.Cadence.Views.Progress = (function () {
           <div class="stat-card">
             <div class="stat-label">Cardio logged</div>
             <div class="stat-value tabular">${U.round1(totalCardioMin)}<span class="unit">min</span></div>
-            <div class="stat-meta">From Core / Cardio days</div>
+            <div class="stat-meta tabular">${actSum.totalMin > 0 ? `+ ${actSum.totalMin}m daily walks/runs` : 'From Core / Cardio days'}</div>
           </div>
         </section>
+
+        ${actSum.count > 0 ? `
+          <section class="card card-compact" aria-label="Walks and runs overview">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:12px;">
+                <span class="movement-strip-icon">${Icons.walk}</span>
+                <div>
+                  <div class="card-kicker">Daily walks &amp; runs (${period === '30' ? '30 days' : 'all time'})</div>
+                  <div style="font-size:var(--text-sm);color:var(--ink-secondary);margin-top:2px;" class="tabular">
+                    <strong style="color:var(--ink-primary);">${U.escapeHtml(U.formatActivityCounts(actSum.walks, actSum.runs))}</strong>
+                    &nbsp;·&nbsp; <strong style="color:var(--ink-primary);">${actSum.totalMin} min</strong>
+                    ${actSum.totalDist > 0 ? `&nbsp;·&nbsp; <strong style="color:var(--ink-primary);">${actSum.totalDist} ${U.escapeHtml(dUnit)}</strong>` : ''}
+                    &nbsp;·&nbsp; ${actSum.activeDays} active ${actSum.activeDays === 1 ? 'day' : 'days'} (~${Math.round(actSum.totalMin / Math.max(1, actSum.activeDays))}m/day)
+                  </div>
+                </div>
+              </div>
+              <a href="#/workouts?tab=walks" class="card-link" style="font-size:var(--text-xs);">Open logbook ${Icons.arrowRight}</a>
+            </div>
+          </section>
+        ` : ''}
 
         <!-- Split Balance + Weekly Volume Bars -->
         <div class="grid-asymmetric-rev">
@@ -354,13 +389,14 @@ window.Cadence.Views.Progress = (function () {
             </div>
             <div class="chart-legend" style="font-size:0.7rem;">
               <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;background:#e8ceb3;"></span>Weigh-in</span>
+              <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;background:#d4a67d;"></span>Walk/Run</span>
               <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;background:var(--split-push);"></span>Push</span>
               <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;background:var(--split-pull);"></span>Pull</span>
               <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;background:var(--split-legs);"></span>Legs</span>
               <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;background:var(--split-core);"></span>Core</span>
             </div>
           </div>
-          ${buildHeatmapHtml(weights, workouts)}
+          ${buildHeatmapHtml(weights, workouts, activities)}
         </section>
 
         <!-- Exercise Progression Explorer -->

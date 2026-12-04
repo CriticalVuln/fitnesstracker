@@ -115,6 +115,7 @@ window.Cadence.Seed = (function () {
       },
       weights: [],
       workouts: [],
+      activities: [],
       templates: getDefaultTemplates()
     };
   }
@@ -380,6 +381,31 @@ window.Cadence.Seed = (function () {
       exercises: buildExercises(item.split, item.cycle)
     })).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
 
+    const sampleActivities = [
+      { d: -1, type: 'walk', min: 20, dist: 1.0, note: 'Morning coffee walk', h: 8 },
+      { d: -1, type: 'walk', min: 15, dist: 0.8, note: 'Lunch loop', h: 13 },
+      { d: -1, type: 'walk', min: 25, dist: 1.3, note: 'After dinner', h: 19 },
+      { d: -2, type: 'walk', min: 30, dist: 1.6, note: 'Morning walk', h: 8 },
+      { d: -2, type: 'walk', min: 15, dist: 0.8, note: 'Afternoon break', h: 15 },
+      { d: -3, type: 'walk', min: 20, dist: 1.0, note: 'Shakeout after legs', h: 18 },
+      { d: -4, type: 'run',  min: 22, dist: 2.1, note: 'Easy neighborhood jog', h: 7 },
+      { d: -4, type: 'walk', min: 15, dist: 0.8, note: 'Evening cool-down', h: 19 },
+      { d: -5, type: 'walk', min: 25, dist: 1.3, note: 'Morning walk', h: 9 },
+      { d: -5, type: 'walk', min: 20, dist: 1.1, note: 'Park loop', h: 17 },
+      { d: -7, type: 'walk', min: 35, dist: 1.8, note: 'Sunday walk', h: 10 },
+      { d: -8, type: 'run',  min: 20, dist: 1.9, note: 'Light zone 2 run', h: 8 },
+      { d: -10, type: 'walk', min: 20, dist: 1.0, note: 'Lunch walk', h: 12 },
+      { d: -10, type: 'walk', min: 15, dist: 0.8, note: 'Evening walk', h: 19 }
+    ].map((a, idx) => ({
+      id: `act_seed_${idx}`,
+      date: addDays(today, a.d),
+      type: a.type,
+      durationMin: a.min,
+      distance: a.dist,
+      note: a.note,
+      createdAt: Date.now() + a.d * 86400000 + a.h * 3600000
+    })).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
+
     return {
       version: 1,
       isDemo: true,
@@ -407,6 +433,7 @@ window.Cadence.Seed = (function () {
       },
       weights,
       workouts,
+      activities: sampleActivities,
       templates: getDefaultTemplates()
     };
   }

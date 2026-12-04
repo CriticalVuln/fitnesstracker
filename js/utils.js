@@ -618,6 +618,53 @@ window.Cadence.Utils = (function () {
     return round1((weight / (height * height)) * 703);
   }
 
+  /* ---- Daily Walks & Runs Helpers ---- */
+  function summarizeActivities(activities) {
+    let walks = 0;
+    let runs = 0;
+    let totalMin = 0;
+    let totalDist = 0;
+    const days = new Set();
+    for (const a of activities || []) {
+      if (a.type === 'run') runs++;
+      else walks++;
+      totalMin += Number(a.durationMin) || 0;
+      totalDist += Number(a.distance) || 0;
+      if (a.date) days.add(a.date);
+    }
+    return {
+      count: walks + runs,
+      walks,
+      runs,
+      totalMin: Math.round(totalMin),
+      totalDist: round1(totalDist),
+      activeDays: days.size
+    };
+  }
+
+  function formatActivityCounts(walks, runs) {
+    const parts = [];
+    if (walks > 0) parts.push(`${walks} ${walks === 1 ? 'walk' : 'walks'}`);
+    if (runs > 0) parts.push(`${runs} ${runs === 1 ? 'run' : 'runs'}`);
+    return parts.join(' · ');
+  }
+
+  function groupActivitiesByDate(activities) {
+    const map = new Map();
+    const sorted = [...(activities || [])].sort(
+      (a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0)
+    );
+    for (const item of sorted) {
+      if (!map.has(item.date)) map.set(item.date, []);
+      map.get(item.date).push(item);
+    }
+    return [...map.entries()].map(([date, items]) => ({
+      date,
+      items,
+      summary: summarizeActivities(items)
+    }));
+  }
+
   return {
     SPLIT_META,
     SPLIT_ORDER,
@@ -658,6 +705,9 @@ window.Cadence.Utils = (function () {
     summarizeWorkout,
     getLastExerciseLog,
     getExerciseBestScore,
-    computeBMI
+    computeBMI,
+    summarizeActivities,
+    formatActivityCounts,
+    groupActivitiesByDate
   };
 })();

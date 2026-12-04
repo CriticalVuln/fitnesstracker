@@ -407,11 +407,13 @@ window.Cadence.Views.Goals = (function () {
                 ${snapshots.map(snap => {
                   const wCnt = snap.summary ? snap.summary.weights : 0;
                   const wkCnt = snap.summary ? snap.summary.workouts : 0;
+                  const actCnt = snap.summary ? (snap.summary.activities || 0) : 0;
                   const subBits = [
                     formatTimestamp(snap.createdAt),
                     `${wCnt} ${wCnt === 1 ? 'weigh-in' : 'weigh-ins'}`,
                     `${wkCnt} ${wkCnt === 1 ? 'workout' : 'workouts'}`
                   ].filter(Boolean);
+                  if (actCnt > 0) subBits.push(`${actCnt} walks/runs`);
                   if (snap.summary && snap.summary.isDemo) subBits.push('sample data');
                   return `
                     <div class="snapshot-row">
@@ -663,7 +665,7 @@ window.Cadence.Views.Goals = (function () {
                   Here is what's inside <strong>${U.escapeHtml(file.name)}</strong>:
                 </p>
                 <div style="padding:14px 16px;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--border-hairline);font-size:var(--text-sm);" class="stack-xs tabular">
-                  <div><strong>${info.weightsCount}</strong> ${info.weightsCount === 1 ? 'weigh-in' : 'weigh-ins'} · <strong>${info.workoutsCount}</strong> ${info.workoutsCount === 1 ? 'workout' : 'workouts'}</div>
+                  <div><strong>${info.weightsCount}</strong> ${info.weightsCount === 1 ? 'weigh-in' : 'weigh-ins'} · <strong>${info.workoutsCount}</strong> ${info.workoutsCount === 1 ? 'workout' : 'workouts'}${info.activitiesCount > 0 ? ` · <strong>${info.activitiesCount}</strong> walks/runs` : ''}</div>
                   ${goalLine ? `<div style="font-size:var(--text-xs);color:var(--ink-secondary);">Goal: ${U.escapeHtml(goalLine)}</div>` : ''}
                   <div style="font-size:var(--text-xs);color:var(--ink-muted);">${U.escapeHtml(savedText)}</div>
                 </div>

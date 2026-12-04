@@ -56,6 +56,7 @@ window.Cadence.Store = (function () {
       },
       weights: Array.isArray(raw.weights) ? raw.weights : [],
       workouts: Array.isArray(raw.workouts) ? raw.workouts : [],
+      activities: Array.isArray(raw.activities) ? raw.activities : [],
       templates: {
         ...base.templates,
         ...(raw.templates || {})
@@ -158,6 +159,39 @@ window.Cadence.Store = (function () {
     commit();
   }
 
+  /* ---- Daily Walks & Runs (Lightweight Activities, Separate from 4-Day Split) ---- */
+  function upsertActivity(item) {
+    const durationMin = Math.max(1, Math.round(Number(item.durationMin) || 0));
+    if (!item.date || !Number.isFinite(durationMin) || durationMin <= 0) return null;
+    const rawDist = item.distance;
+    const distance = rawDist === '' || rawDist === null || rawDist === undefined
+      ? ''
+      : Math.max(0, Number(rawDist) || 0);
+    const existingIdx = item.id ? state.activities.findIndex(a => a.id === item.id) : -1;
+    const record = {
+      id: existingIdx >= 0 ? state.activities[existingIdx].id : U.uid('act'),
+      date: item.date,
+      type: item.type === 'run' ? 'run' : 'walk',
+      durationMin,
+      distance: distance === 0 && rawDist === '' ? '' : (distance > 0 ? distance : ''),
+      note: (item.note || '').trim().slice(0, 80),
+      createdAt: existingIdx >= 0 ? (state.activities[existingIdx].createdAt || Date.now()) : (item.createdAt || Date.now())
+    };
+    if (existingIdx >= 0) {
+      state.activities[existingIdx] = record;
+    } else {
+      state.activities.push(record);
+    }
+    state.activities.sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
+    commit();
+    return record;
+  }
+
+  function deleteActivity(id) {
+    state.activities = state.activities.filter(a => a.id !== id);
+    commit();
+  }
+
   function updateTemplate(split, exercises, opts = {}) {
     state.templates[split] = exercises.map(ex => ({ ...ex }));
     if (opts.silent) {
@@ -246,6 +280,13 @@ window.Cadence.Store = (function () {
       }))
     }));
 
+    state.activities = (state.activities || []).map(a => ({
+      ...a,
+      distance: a.distance !== '' && a.distance !== undefined && a.distance !== null
+        ? U.convertDistance(a.distance, oldUnit, newUnit)
+        : a.distance
+    }));
+
     for (const split of U.SPLIT_ORDER) {
       state.templates[split] = (state.templates[split] || []).map(ex => ({
         ...ex,
@@ -314,6 +355,7 @@ window.Cadence.Store = (function () {
       summary: {
         weights: (state.weights || []).length,
         workouts: (state.workouts || []).length,
+        activities: (state.activities || []).length,
         unit: (state.settings && state.settings.unit) || 'lbs',
         isDemo: Boolean(state.isDemo)
       },
@@ -347,7 +389,7 @@ window.Cadence.Store = (function () {
 
   /* ---- Data Lifecycle ---- */
   function startFresh(customGoal, opts = {}) {
-    if ((state.weights && state.weights.length) || (state.workouts && state.workouts.length)) {
+    if ((state.weights && state.weights.length) || (state.workouts && state.workouts.length) || (state.activities && state.activities.length)) {
       createSnapshot(state.isDemo ? 'Before clearing sample data' : 'Before "Start fresh"', { silent: true });
     }
     const unit = state.settings.unit;
@@ -382,7 +424,7 @@ window.Cadence.Store = (function () {
   }
 
   function loadSampleData() {
-    if (!state.isDemo && ((state.weights && state.weights.length) || (state.workouts && state.workouts.length))) {
+    if (!state.isDemo && ((state.weights && state.weights.length) || (state.workouts && state.workouts.length) || (state.activities && state.activities.length))) {
       createSnapshot('Before loading sample data', { silent: true });
     }
     const lastBackupAt = state.settings && state.settings.lastBackupAt;
@@ -427,6 +469,7 @@ window.Cadence.Store = (function () {
     return {
       weightsCount: data.weights.length,
       workoutsCount: Array.isArray(data.workouts) ? data.workouts.length : 0,
+      activitiesCount: Array.isArray(data.activities) ? data.activities.length : 0,
       unit,
       exportedAt: parsed.exportedAt || null,
       goalMode: (data.goal && data.goal.mode) || 'lose',
@@ -456,6 +499,8 @@ window.Cadence.Store = (function () {
     deleteWeight,
     addWorkout,
     deleteWorkout,
+    upsertActivity,
+    deleteActivity,
     updateTemplate,
     resetTemplates,
     getDraft,

@@ -101,5 +101,12 @@ window.Cadence.Icons = {
     <path d="M4 7h16M4 17h16" />
     <circle cx="9" cy="7" r="2.2" fill="var(--bg-surface)" />
     <circle cx="15" cy="17" r="2.2" fill="var(--bg-surface)" />
+  </svg>`,
+
+  walk: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="13" cy="4.5" r="1.75" />
+    <path d="M12.5 8.5l-2 4.5 3 2.5 1 5" />
+    <path d="M10.5 13l-2.5 4.5-1.5 2.5" />
+    <path d="M9 11l3.5-2.5 2.8 2 2.2.8" />
   </svg>`
 };

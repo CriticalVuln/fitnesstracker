@@ -14,9 +14,13 @@ window.Cadence.Views.Workouts = (function () {
   const Seed = window.Cadence.Seed;
   const UI = window.Cadence.UI;
 
-  let activeTab = 'log'; // 'log' | 'routines' | 'history'
+  let activeTab = 'log'; // 'log' | 'walks' | 'routines' | 'history'
   let historyFilter = 'all';
+  let walksFilter = 'all'; // 'all' | 'walk' | 'run'
+  let quickActType = 'walk';
+  let quickActMin = 20;
   let expandedSessionIds = new Set();
+  let expandedWalkDates = new Set();
   let templateSplit = 'push';
   let draft = null;
 
@@ -1641,9 +1645,405 @@ window.Cadence.Views.Workouts = (function () {
     });
   }
 
+  /* ---- Quick Log / Edit Walk or Run Modal (reused on Today & Workouts) ---- */
+  function openQuickActivityModal(existing = null, defaultDate = null) {
+    const unit = Store.getState().settings.unit;
+    const dUnit = U.distUnit(unit);
+    let mType = existing ? (existing.type === 'run' ? 'run' : 'walk') : 'walk';
+    const defDate = existing ? existing.date : (defaultDate || U.todayKey());
+    const defMin = existing ? existing.durationMin : 20;
+    const defDist = existing && existing.distance !== '' && existing.distance !== undefined
+      ? U.round1(Number(existing.distance))
+      : '';
+    const defNote = existing ? (existing.note || '') : '';
+    const presets = [10, 15, 20, 30, 45, 60];
+
+    UI.openModal({
+      title: existing ? `Edit ${mType}` : 'Log a walk or run',
+      maxWidth: 450,
+      bodyHtml: `
+        <form id="modal-act-form" class="stack-sm">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div class="segmented" role="radiogroup" aria-label="Activity type">
+              <button type="button" class="${mType === 'walk' ? 'is-active' : ''}" data-mact-type="walk">Walk</button>
+              <button type="button" class="${mType === 'run' ? 'is-active' : ''}" data-mact-type="run">Run</button>
+            </div>
+            <input type="date" id="ma-date" class="input" style="width:auto;padding:6px 10px;font-size:var(--text-xs);" value="${U.escapeHtml(defDate)}" required />
+          </div>
+
+          <div class="field">
+            <span class="field-label">Quick duration</span>
+            <div class="preset-chips" role="group" aria-label="Duration presets">
+              ${presets.map(m => `
+                <button type="button" class="preset-chip tabular ${Number(defMin) === m ? 'is-active' : ''}" data-mact-preset="${m}">${m}m</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label" for="ma-min">Minutes</label>
+              <div class="input-with-unit">
+                <input type="number" id="ma-min" min="1" max="600" step="1" class="input tabular" value="${defMin}" required />
+                <span class="input-unit-tag">min</span>
+              </div>
+            </div>
+            <div class="field">
+              <label class="field-label" for="ma-dist">Distance (optional)</label>
+              <div class="input-with-unit">
+                <input type="number" id="ma-dist" min="0" max="200" step="0.1" class="input tabular" value="${defDist}" placeholder="—" />
+                <span class="input-unit-tag">${U.escapeHtml(dUnit)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="ma-note">Label / note (optional)</label>
+            <input type="text" id="ma-note" class="input" maxlength="80" value="${U.escapeHtml(defNote)}" placeholder="e.g. Morning walk, lunch loop, after dinner..." />
+          </div>
+          <p class="field-hint">Kept separate from your Push / Pull / Legs / Core rotation and grouped neatly by day.</p>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="btn btn-secondary" data-modal-close>Cancel</button>
+        <button type="submit" form="modal-act-form" class="btn btn-primary" id="ma-submit-btn">${existing ? 'Save changes' : (mType === 'run' ? 'Log run' : 'Log walk')}</button>
+      `,
+      onMount(card, close) {
+        const minInp = card.querySelector('#ma-min');
+        const distInp = card.querySelector('#ma-dist');
+        const noteInp = card.querySelector('#ma-note');
+        const dateInp = card.querySelector('#ma-date');
+        const subBtn = card.querySelector('#ma-submit-btn');
+
+        const syncChips = () => {
+          const cur = Number(minInp.value);
+          card.querySelectorAll('[data-mact-preset]').forEach(b => {
+            b.classList.toggle('is-active', Number(b.getAttribute('data-mact-preset')) === cur);
+          });
+        };
+
+        card.querySelectorAll('[data-mact-type]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            mType = btn.getAttribute('data-mact-type');
+            card.querySelectorAll('[data-mact-type]').forEach(b => b.classList.toggle('is-active', b === btn));
+            if (!existing) subBtn.textContent = mType === 'run' ? 'Log run' : 'Log walk';
+          });
+        });
+
+        card.querySelectorAll('[data-mact-preset]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            minInp.value = btn.getAttribute('data-mact-preset');
+            syncChips();
+          });
+        });
+
+        minInp.addEventListener('input', syncChips);
+
+        card.querySelector('#modal-act-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const mins = Math.round(Number(minInp.value));
+          if (!Number.isFinite(mins) || mins < 1) {
+            UI.toast('Enter at least 1 minute.', 'x');
+            return;
+          }
+          const savedDate = dateInp.value || U.todayKey();
+          const distVal = distInp.value === '' ? '' : Number(distInp.value);
+          expandedWalkDates.add(savedDate);
+          close();
+          Store.upsertActivity({
+            id: existing ? existing.id : null,
+            date: savedDate,
+            type: mType,
+            durationMin: mins,
+            distance: distVal,
+            note: noteInp.value
+          });
+          UI.toast(existing
+            ? `Updated ${mType}`
+            : `Logged ${mins} min ${mType}${distVal ? ` (${U.round1(distVal)} ${dUnit})` : ''}`);
+        });
+      }
+    });
+  }
+
+  /* ---- Tab: Daily Walks & Runs (Lightweight, Grouped by Day) ---- */
+  function renderWalksTab(mount, state, app) {
+    const unit = state.settings.unit;
+    const dUnit = U.distUnit(unit);
+    const today = U.todayKey();
+    const weekDates = new Set(U.getWeekDates(today));
+    const allActivities = state.activities || [];
+
+    const todaySum = U.summarizeActivities(allActivities.filter(a => a.date === today));
+    const weekSum = U.summarizeActivities(allActivities.filter(a => weekDates.has(a.date)));
+    const filtered = allActivities.filter(a => walksFilter === 'all' || a.type === walksFilter);
+    const dayGroups = U.groupActivitiesByDate(filtered);
+    const presets = [10, 15, 20, 30, 45, 60];
+
+    const walkCountTotal = allActivities.filter(a => a.type !== 'run').length;
+    const runCountTotal = allActivities.filter(a => a.type === 'run').length;
+
+    const container = mount.querySelector('#workouts-tab-body');
+    container.innerHTML = `
+      <div class="stack-md">
+        <!-- Calm Summary Row -->
+        <section class="grid-3" aria-label="Walks and runs summary">
+          <div class="stat-card">
+            <div class="stat-label">Today</div>
+            <div class="stat-value tabular">${todaySum.totalMin}<span class="unit">min</span></div>
+            <div class="stat-meta tabular">
+              ${todaySum.count > 0
+                ? `${U.escapeHtml(U.formatActivityCounts(todaySum.walks, todaySum.runs))}${todaySum.totalDist > 0 ? ` · ${todaySum.totalDist} ${U.escapeHtml(dUnit)}` : ''}`
+                : 'None logged yet today'}
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">This week</div>
+            <div class="stat-value tabular">${weekSum.totalMin}<span class="unit">min</span></div>
+            <div class="stat-meta tabular">
+              ${weekSum.count > 0
+                ? `${U.escapeHtml(U.formatActivityCounts(weekSum.walks, weekSum.runs))}${weekSum.totalDist > 0 ? ` · ${weekSum.totalDist} ${U.escapeHtml(dUnit)}` : ''}`
+                : 'Mon–Sun total'}
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Active days this week</div>
+            <div class="stat-value tabular">${weekSum.activeDays}<span class="unit">/ 7</span></div>
+            <div class="stat-meta">Separate from your 4-day split</div>
+          </div>
+        </section>
+
+        <!-- Fast Inline Quick-Log Card -->
+        <section class="card card-compact" aria-label="Quick log walk or run">
+          <form id="inline-walk-form" class="stack-sm">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span class="card-kicker">Quick log</span>
+                <div class="segmented" role="radiogroup" aria-label="Walk or run">
+                  <button type="button" class="${quickActType === 'walk' ? 'is-active' : ''}" data-qact-type="walk">Walk</button>
+                  <button type="button" class="${quickActType === 'run' ? 'is-active' : ''}" data-qact-type="run">Run</button>
+                </div>
+              </div>
+              <label style="display:inline-flex;align-items:center;gap:7px;font-size:var(--text-xs);font-weight:600;color:var(--ink-secondary);">
+                Date
+                <input type="date" id="qa-date" class="input" style="width:auto;padding:6px 10px;font-size:var(--text-xs);" value="${U.escapeHtml(today)}" required />
+              </label>
+            </div>
+
+            <div class="preset-chips" role="group" aria-label="Quick duration presets">
+              ${presets.map(m => `
+                <button type="button" class="preset-chip tabular ${quickActMin === m ? 'is-active' : ''}" data-qact-preset="${m}">${m}m</button>
+              `).join('')}
+            </div>
+
+            <div class="activity-inline-grid">
+              <div class="field">
+                <label class="field-label" for="qa-min">Minutes</label>
+                <div class="input-with-unit">
+                  <input type="number" id="qa-min" min="1" max="600" step="1" class="input tabular" value="${quickActMin}" required />
+                  <span class="input-unit-tag">min</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="qa-dist">Dist (opt.)</label>
+                <div class="input-with-unit">
+                  <input type="number" id="qa-dist" min="0" max="200" step="0.1" class="input tabular" placeholder="—" />
+                  <span class="input-unit-tag">${U.escapeHtml(dUnit)}</span>
+                </div>
+              </div>
+              <div class="field act-note-field">
+                <label class="field-label" for="qa-note">Note (optional)</label>
+                <input type="text" id="qa-note" maxlength="80" class="input" placeholder="e.g. Morning walk, lunch loop, after dinner..." />
+              </div>
+              <div class="act-submit-wrap">
+                <button type="submit" class="btn btn-primary" id="qa-submit-btn" style="width:100%;">
+                  ${Icons.plus} Log ${quickActType === 'run' ? 'run' : 'walk'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <!-- Daily-Grouped Collapsible Log -->
+        <div class="stack-sm">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div>
+              <span class="card-kicker">Grouped by day</span>
+              <span style="font-size:var(--text-xs);color:var(--ink-muted);margin-left:8px;">Multiple walks on one day roll up automatically — click any day to expand.</span>
+            </div>
+            <div class="segmented" role="group" aria-label="Filter walks or runs">
+              <button type="button" class="${walksFilter === 'all' ? 'is-active' : ''}" data-wfilter="all">All (${allActivities.length})</button>
+              <button type="button" class="${walksFilter === 'walk' ? 'is-active' : ''}" data-wfilter="walk">Walks (${walkCountTotal})</button>
+              <button type="button" class="${walksFilter === 'run' ? 'is-active' : ''}" data-wfilter="run">Runs (${runCountTotal})</button>
+            </div>
+          </div>
+
+          ${dayGroups.length === 0 ? `
+            <div class="card empty-state">
+              <div class="empty-state-icon">${Icons.walk}</div>
+              <div style="font-weight:600;color:var(--ink-primary);">${allActivities.length ? 'No matching entries' : 'No walks or runs logged yet'}</div>
+              <div style="font-size:var(--text-sm);max-width:360px;">Tap a duration above to log a walk or run in seconds — they stay neatly rolled up by day and won't clutter your lifting history.</div>
+            </div>
+          ` : dayGroups.map(grp => {
+            const open = expandedWalkDates.has(grp.date);
+            const rel = U.formatRelativeDay(grp.date);
+            const med = U.formatDateMedium(grp.date);
+            const titleText = (rel === 'Today' || rel === 'Yesterday') ? `${rel} · ${med}` : med;
+            const totalsBits = [`${grp.summary.totalMin} min`];
+            if (grp.summary.totalDist > 0) totalsBits.push(`${grp.summary.totalDist} ${dUnit}`);
+            return `
+              <article class="history-card" data-act-day="${grp.date}">
+                <button type="button" class="history-head" data-toggle-wday="${grp.date}" aria-expanded="${open}">
+                  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                    <div style="font-weight:650;font-size:var(--text-sm);color:var(--ink-primary);min-width:142px;">
+                      ${U.escapeHtml(titleText)}
+                    </div>
+                    <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      ${grp.summary.walks > 0 ? `<span class="badge badge-walk tabular">${grp.summary.walks} ${grp.summary.walks === 1 ? 'walk' : 'walks'}</span>` : ''}
+                      ${grp.summary.runs > 0 ? `<span class="badge badge-run tabular">${grp.summary.runs} ${grp.summary.runs === 1 ? 'run' : 'runs'}</span>` : ''}
+                    </div>
+                  </div>
+                  <div style="display:inline-flex;align-items:center;gap:14px;flex-shrink:0;">
+                    <span class="tabular" style="font-size:var(--text-sm);font-weight:600;color:var(--ink-primary);">
+                      ${U.escapeHtml(totalsBits.join(' · '))}
+                    </span>
+                    <span style="width:16px;height:16px;color:var(--ink-muted);transition:transform 180ms;transform:rotate(${open ? 180 : 0}deg);">${Icons.chevronDown}</span>
+                  </div>
+                </button>
+
+                ${open ? `
+                  <div class="history-body">
+                    <div>
+                      ${grp.items.map(item => `
+                        <div class="activity-sub-row">
+                          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;flex:1;">
+                            <span class="badge ${item.type === 'run' ? 'badge-run' : 'badge-walk'}" style="font-size:0.68rem;">
+                              ${item.type === 'run' ? 'Run' : 'Walk'}
+                            </span>
+                            <span class="tabular" style="font-weight:600;font-size:var(--text-sm);color:var(--ink-primary);">
+                              ${item.durationMin} min${item.distance ? ` · ${U.round1(Number(item.distance))} ${U.escapeHtml(dUnit)}` : ''}
+                            </span>
+                            ${item.note ? `<span style="font-size:var(--text-xs);color:var(--ink-secondary);">${U.escapeHtml(item.note)}</span>` : ''}
+                          </div>
+                          <div style="display:inline-flex;align-items:center;gap:2px;flex-shrink:0;">
+                            <button type="button" class="btn-icon" style="width:30px;height:30px;" data-edit-act="${item.id}" aria-label="Edit entry">${Icons.edit}</button>
+                            <button type="button" class="btn-icon is-danger" style="width:30px;height:30px;" data-del-act="${item.id}" aria-label="Delete entry">${Icons.trash}</button>
+                          </div>
+                        </div>
+                      `).join('')}
+                    </div>
+                    <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+                      <button type="button" class="btn btn-ghost btn-sm" data-add-for-day="${grp.date}">${Icons.plus} Add another for ${U.escapeHtml(rel === 'Today' || rel === 'Yesterday' ? rel.toLowerCase() : U.formatDateShort(grp.date))}</button>
+                    </div>
+                  </div>
+                ` : ''}
+              </article>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+
+    const minInp = container.querySelector('#qa-min');
+    const distInp = container.querySelector('#qa-dist');
+    const noteInp = container.querySelector('#qa-note');
+    const dateInp = container.querySelector('#qa-date');
+    const submitBtn = container.querySelector('#qa-submit-btn');
+
+    container.querySelectorAll('[data-qact-type]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        quickActType = btn.getAttribute('data-qact-type');
+        container.querySelectorAll('[data-qact-type]').forEach(b => b.classList.toggle('is-active', b === btn));
+        submitBtn.innerHTML = `${Icons.plus} Log ${quickActType === 'run' ? 'run' : 'walk'}`;
+      });
+    });
+
+    const syncPresetChips = () => {
+      const cur = Number(minInp.value);
+      container.querySelectorAll('[data-qact-preset]').forEach(b => {
+        b.classList.toggle('is-active', Number(b.getAttribute('data-qact-preset')) === cur);
+      });
+    };
+
+    container.querySelectorAll('[data-qact-preset]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        quickActMin = Number(btn.getAttribute('data-qact-preset'));
+        minInp.value = quickActMin;
+        syncPresetChips();
+      });
+    });
+
+    minInp.addEventListener('input', () => {
+      const v = Number(minInp.value);
+      if (Number.isFinite(v) && v > 0) quickActMin = v;
+      syncPresetChips();
+    });
+
+    container.querySelector('#inline-walk-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const mins = Math.round(Number(minInp.value));
+      if (!Number.isFinite(mins) || mins < 1) {
+        UI.toast('Enter at least 1 minute.', 'x');
+        return;
+      }
+      const d = dateInp.value || today;
+      const distVal = distInp.value === '' ? '' : Number(distInp.value);
+      expandedWalkDates.add(d);
+      Store.upsertActivity({
+        date: d,
+        type: quickActType,
+        durationMin: mins,
+        distance: distVal,
+        note: noteInp.value
+      });
+      UI.toast(`Logged ${mins} min ${quickActType}${distVal ? ` (${U.round1(distVal)} ${dUnit})` : ''}`);
+    });
+
+    container.querySelectorAll('[data-wfilter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        walksFilter = btn.getAttribute('data-wfilter');
+        renderWalksTab(mount, Store.getState(), app);
+      });
+    });
+
+    container.querySelectorAll('[data-toggle-wday]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const dk = btn.getAttribute('data-toggle-wday');
+        if (expandedWalkDates.has(dk)) expandedWalkDates.delete(dk);
+        else expandedWalkDates.add(dk);
+        renderWalksTab(mount, Store.getState(), app);
+      });
+    });
+
+    container.querySelectorAll('[data-add-for-day]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        openQuickActivityModal(null, btn.getAttribute('data-add-for-day'));
+      });
+    });
+
+    container.querySelectorAll('[data-edit-act]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-edit-act');
+        const found = (Store.getState().activities || []).find(a => a.id === id);
+        if (found) openQuickActivityModal(found);
+      });
+    });
+
+    container.querySelectorAll('[data-del-act]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-del-act');
+        const found = (Store.getState().activities || []).find(a => a.id === id);
+        if (!found) return;
+        Store.deleteActivity(id);
+        UI.toast(`Removed ${found.durationMin} min ${found.type}`, 'trash');
+      });
+    });
+  }
+
   function render(mount, app, params = {}) {
     if (params.tab) {
       if (params.tab === 'templates' || params.tab === 'routines') activeTab = 'routines';
+      else if (params.tab === 'walks' || params.tab === 'movement') activeTab = 'walks';
       else if (params.tab === 'log' || params.tab === 'history') activeTab = params.tab;
     }
     if (params.split && U.SPLIT_ORDER.includes(params.split)) {
@@ -1660,12 +2060,13 @@ window.Cadence.Views.Workouts = (function () {
           <div>
             <div class="page-eyebrow">4-day rotation · Push → Pull → Legs → Core / Cardio</div>
             <h1 class="page-title">Workouts</h1>
-            <p class="page-subtitle">Customize exercises, sets, weights, and reps on any day of your split.</p>
+            <p class="page-subtitle">Customize your 4-day split or log daily walks &amp; runs separately.</p>
           </div>
           <div class="page-actions">
             <div class="segmented" role="tablist" aria-label="Workouts section">
               <button type="button" class="${activeTab === 'log' ? 'is-active' : ''}" data-wtab="log">Log session</button>
-              <button type="button" class="${activeTab === 'routines' ? 'is-active' : ''}" data-wtab="routines">Edit routines</button>
+              <button type="button" class="${activeTab === 'walks' ? 'is-active' : ''}" data-wtab="walks">Walks &amp; runs</button>
+              <button type="button" class="${activeTab === 'routines' ? 'is-active' : ''}" data-wtab="routines">Routines</button>
               <button type="button" class="${activeTab === 'history' ? 'is-active' : ''}" data-wtab="history">History</button>
             </div>
           </div>
@@ -1689,6 +2090,7 @@ window.Cadence.Views.Workouts = (function () {
     });
 
     if (activeTab === 'log') renderLogTab(mount, state, app);
+    else if (activeTab === 'walks') renderWalksTab(mount, state, app);
     else if (activeTab === 'routines') renderRoutinesTab(mount, state, app);
     else renderHistoryTab(mount, state, app);
   }
@@ -1713,5 +2115,11 @@ window.Cadence.Views.Workouts = (function () {
     }
   }
 
-  return { render, syncDraftAfterUnitChange, updateTimerDisplay, updateSessionTimerDisplay };
+  return {
+    render,
+    syncDraftAfterUnitChange,
+    updateTimerDisplay,
+    updateSessionTimerDisplay,
+    openQuickActivityModal
+  };
 })();

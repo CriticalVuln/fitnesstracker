@@ -152,7 +152,9 @@ window.Cadence.Views.Today = (function () {
   function render(mount, app) {
     const state = Store.getState();
     const { goal, settings, weights, workouts, templates } = state;
+    const activities = state.activities || [];
     const unit = settings.unit;
+    const dUnit = U.distUnit(unit);
     const today = U.todayKey();
     const summary = U.computeGoalSummary(weights, goal, unit);
 
@@ -189,8 +191,15 @@ window.Cadence.Views.Today = (function () {
     for (const wk of workouts) {
       if (!workoutByDate[wk.date]) workoutByDate[wk.date] = wk.split;
     }
+    const activitiesByDate = {};
+    for (const a of activities) {
+      if (!activitiesByDate[a.date]) activitiesByDate[a.date] = [];
+      activitiesByDate[a.date].push(a);
+    }
+    const todayActSum = U.summarizeActivities(activitiesByDate[today] || []);
     const weekWeighCount = weekDates.filter(d => weightSet.has(d)).length;
     const weekWorkoutCount = workouts.filter(w => weekDates.includes(w.date)).length;
+    const weekActSum = U.summarizeActivities(activities.filter(a => weekDates.includes(a.date)));
     const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
     mount.innerHTML = `
@@ -314,7 +323,8 @@ window.Cadence.Views.Today = (function () {
           <div id="today-weight-chart"></div>
         </section>
 
-        <!-- #2 Priority: Compact Up-Next Workout Card -->
+        <!-- #2 Priority: Compact Up-Next Workout Card + Quiet Walks/Runs Strip -->
+        <div class="stack-sm">
         <section class="card card-compact" aria-label="Today's workout split">
           ${todayWorkouts.length > 0 ? (() => {
             const doneWk = todayWorkouts[0];
@@ -382,13 +392,37 @@ window.Cadence.Views.Today = (function () {
           `}
         </section>
 
+        <!-- Slim, Quiet Daily Walks & Runs Strip -->
+        <section class="movement-strip" aria-label="Daily walks and runs">
+          <div class="movement-strip-left">
+            <span class="movement-strip-icon">${Icons.walk}</span>
+            <div style="min-width:0;">
+              <div style="font-size:var(--text-sm);font-weight:600;color:var(--ink-primary);">
+                Daily walks &amp; runs
+              </div>
+              <div style="font-size:var(--text-xs);color:var(--ink-muted);" class="tabular">
+                ${todayActSum.count > 0
+                  ? `Today: <strong style="color:var(--ink-secondary);">${U.escapeHtml(U.formatActivityCounts(todayActSum.walks, todayActSum.runs))} · ${todayActSum.totalMin} min${todayActSum.totalDist > 0 ? ` · ${todayActSum.totalDist} ${dUnit}` : ''}</strong>`
+                  : (weekActSum.count > 0
+                      ? `None logged today · ${weekActSum.totalMin} min this week`
+                      : 'Tracked separately from your 4-day split')}
+              </div>
+            </div>
+          </div>
+          <div class="movement-strip-actions">
+            ${(activities.length > 0) ? `<a href="#/workouts?tab=walks" class="btn btn-ghost btn-sm">Logbook</a>` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-quick-walk">${Icons.plus} Log walk / run</button>
+          </div>
+        </section>
+        </div>
+
         <!-- Minimal Week Rhythm Strip -->
         <section class="card card-compact" aria-label="Weekly consistency">
           <div class="card-header" style="margin-bottom:14px;">
             <span class="card-kicker">This week's rhythm</span>
             <span style="font-size:var(--text-xs);color:var(--ink-secondary);" class="tabular">
               <strong>${weekWeighCount}</strong>/${settings.weeklyWeighGoal || 7} weigh-ins &nbsp;·&nbsp;
-              <strong>${weekWorkoutCount}</strong>/${settings.weeklyWorkoutGoal || 4} workouts
+              <strong>${weekWorkoutCount}</strong>/${settings.weeklyWorkoutGoal || 4} workouts${weekActSum.count > 0 ? ` &nbsp;·&nbsp; <strong>${weekActSum.totalMin}m</strong> walks/runs` : ''}
             </span>
           </div>
           <div class="rhythm-strip">
@@ -396,15 +430,19 @@ window.Cadence.Views.Today = (function () {
               const isToday = dk === today;
               const weighed = weightSet.has(dk);
               const split = workoutByDate[dk];
+              const dayActs = activitiesByDate[dk] || [];
+              const dayActSum = dayActs.length ? U.summarizeActivities(dayActs) : null;
               const dayNum = U.parseDateKey(dk).getDate();
               const spMeta = split ? U.SPLIT_META[split] : null;
+              const tipAct = dayActSum ? ` · ${U.formatActivityCounts(dayActSum.walks, dayActSum.runs)} (${dayActSum.totalMin}m)` : '';
               return `
-                <div class="rhythm-day ${isToday ? 'is-today' : ''}" title="${U.escapeHtml(U.formatDateMedium(dk))}${weighed ? ' · Weighed in' : ''}${spMeta ? ` · ${spMeta.name}` : ''}">
+                <div class="rhythm-day ${isToday ? 'is-today' : ''}" title="${U.escapeHtml(U.formatDateMedium(dk))}${weighed ? ' · Weighed in' : ''}${spMeta ? ` · ${spMeta.name}` : ''}${U.escapeHtml(tipAct)}">
                   <span class="rhythm-day-name">${dayNames[i]}</span>
                   <span class="rhythm-day-num tabular">${dayNum}</span>
                   <div class="rhythm-indicators">
                     <span class="rhythm-weigh-dot ${weighed ? 'is-done' : ''}" aria-label="${weighed ? 'Weighed in' : 'Not weighed in'}"></span>
                     ${spMeta ? `<span class="rhythm-split-chip" style="background:${spMeta.bg};color:${spMeta.color};">${spMeta.short}</span>` : ''}
+                    ${dayActSum ? `<span class="rhythm-walk-dot" aria-label="Walk or run logged"></span>` : ''}
                   </div>
                 </div>
               `;
@@ -413,6 +451,7 @@ window.Cadence.Views.Today = (function () {
           <div style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:0.72rem;color:var(--ink-muted);">
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
               <span class="legend-item"><span class="rhythm-weigh-dot is-done"></span>Weigh-in</span>
+              <span class="legend-item"><span class="rhythm-walk-dot"></span>Walk/Run</span>
               <span class="legend-item"><strong style="color:var(--split-push);">P</strong> Push</span>
               <span class="legend-item"><strong style="color:var(--split-pull);">Pl</strong> Pull</span>
               <span class="legend-item"><strong style="color:var(--split-legs);">L</strong> Legs</span>
@@ -496,6 +535,15 @@ window.Cadence.Views.Today = (function () {
         const sp = startBtn.getAttribute('data-start-split');
         previewSplit = null;
         window.location.hash = `#/workouts?split=${sp}`;
+      });
+    }
+
+    const quickWalkBtn = mount.querySelector('#btn-quick-walk');
+    if (quickWalkBtn) {
+      quickWalkBtn.addEventListener('click', () => {
+        if (window.Cadence.Views.Workouts && window.Cadence.Views.Workouts.openQuickActivityModal) {
+          window.Cadence.Views.Workouts.openQuickActivityModal(null, today);
+        }
       });
     }
   }

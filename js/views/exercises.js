@@ -102,17 +102,18 @@ window.Cadence.Views.Exercises = (function () {
     const totalSetSec = timedSecs.reduce((a, b) => a + b, 0);
 
     if (exType === 'cardio') {
+      const hasMin = doneSets.some(s => (Number(s.durationMin) || 0) > 0);
+      const hasDist = doneSets.some(s => (Number(s.distance) || 0) > 0);
       const totalMin = U.round1(doneSets.reduce((a, s) => a + (Number(s.durationMin) || 0), 0));
       const totalDist = U.round1(doneSets.reduce((a, s) => a + (Number(s.distance) || 0), 0));
-      const hasDist = doneSets.some(s => (Number(s.distance) || 0) > 0);
       return {
         ...log,
         allSets,
         doneSets,
         skippedCount,
-        totalMin,
+        totalMin: hasMin ? totalMin : null,
         totalDist: hasDist ? totalDist : null,
-        score: totalMin,
+        score: hasMin ? totalMin * 1000 + (hasDist ? totalDist : 0) : (hasDist ? totalDist : doneSets.length),
         avgSetSec,
         totalSetSec,
         timedSecs
@@ -207,10 +208,20 @@ window.Cadence.Views.Exercises = (function () {
       return `Baseline logged on ${U.formatDateShort(last.date)}. Log one more session to unlock progression trends and overload guidance.`;
     }
     if (ex.type === 'cardio') {
-      const diffMin = U.round1(last.totalMin - first.totalMin);
-      return diffMin > 0
-        ? `Session time is up +${diffMin} min since ${U.formatDateShort(first.date)}. Latest: ${last.totalMin} min${last.totalDist ? ` · ${last.totalDist} ${dUnit}` : ''}.`
-        : `Consistent conditioning across ${completed.length} sessions. Latest: ${last.totalMin} min${last.totalDist ? ` · ${last.totalDist} ${dUnit}` : ''}.`;
+      const hasAnyMin = completed.some(l => l.totalMin !== null);
+      const hasAnyDist = completed.some(l => l.totalDist !== null);
+      const latestBits = [];
+      if (last.totalMin !== null) latestBits.push(`${last.totalMin} min`);
+      if (last.totalDist !== null) latestBits.push(`${last.totalDist} ${dUnit}`);
+      const latestStr = latestBits.length ? ` Latest: ${latestBits.join(' · ')}.` : '';
+      if (hasAnyMin && last.totalMin !== null && first.totalMin !== null) {
+        const diffMin = U.round1(last.totalMin - first.totalMin);
+        if (diffMin > 0) return `Session time is up +${diffMin} min since ${U.formatDateShort(first.date)}.${latestStr}`;
+      } else if (hasAnyDist && last.totalDist !== null && first.totalDist !== null) {
+        const diffDist = U.round1(last.totalDist - first.totalDist);
+        if (diffDist > 0) return `Distance is up +${diffDist} ${dUnit} since ${U.formatDateShort(first.date)}.${latestStr}`;
+      }
+      return `Consistent conditioning across ${completed.length} sessions.${latestStr}`;
     }
     if (ex.type === 'timed') {
       const diffSec = Math.round(last.bestSec - first.bestSec);
@@ -249,7 +260,11 @@ window.Cadence.Views.Exercises = (function () {
     if (!item) return '';
     const t = item.type || 'strength';
     if (t === 'cardio') {
-      return `Routine target: ${item.defaultMin ?? 25} min${item.defaultDist ? ` · ${U.round1(Number(item.defaultDist))} ${dUnit}` : ''}`;
+      const bits = [];
+      if (Number(item.defaultMin) > 0) bits.push(`${item.defaultMin} min`);
+      if (Number(item.defaultDist) > 0) bits.push(`${U.round1(Number(item.defaultDist))} ${dUnit}`);
+      if (item.defaultNote) bits.push(item.defaultNote);
+      return bits.length ? `Routine target: ${bits.join(' · ')}` : 'Routine target: open cardio';
     }
     if (t === 'timed') {
       return `Routine target: ${item.defaultSets ?? 3} sets × ${item.defaultSec ?? 60}s`;
@@ -333,25 +348,66 @@ window.Cadence.Views.Exercises = (function () {
 
     if (currentEx && completed.length) {
       if (currentEx.type === 'cardio') {
-        heroTitle = 'Duration & distance over time';
-        primaryLabel = 'Duration';
-        primaryUnit = 'min';
-        secondaryLabel = 'Distance';
-        secondaryUnit = dUnit;
-        dualPoints = completed.map(l => ({
-          date: l.date,
-          primary: l.totalMin,
-          secondary: l.totalDist,
-          tooltipRows: [
-            { label: 'Duration', value: `${l.totalMin} min`, bold: true },
-            ...(l.totalDist !== null ? [{ label: 'Distance', value: `${l.totalDist} ${dUnit}`, bold: true }] : []),
-            ...(l.avgSetSec ? [{ label: 'Timed', value: U.formatSetTime(Math.round(l.totalSetSec)) }] : [])
-          ],
-          note: l.skippedCount > 0 ? `${l.skippedCount} skipped` : ''
-        }));
-        if (completed.length >= 2) {
-          const dm = U.round1(completed[completed.length - 1].totalMin - completed[0].totalMin);
-          deltaBadgesHtml = `<span class="badge ${dm >= 0 ? 'badge-olive' : 'badge-neutral'} tabular">${U.fmtSigned(dm, 'min', Number.isInteger(dm) ? 0 : 1)}</span>`;
+        const minLogs = completed.filter(l => l.totalMin !== null);
+        const distLogs = completed.filter(l => l.totalDist !== null);
+        if (minLogs.length) {
+          heroTitle = distLogs.length ? 'Duration & distance over time' : 'Duration over time';
+          primaryLabel = 'Duration';
+          primaryUnit = 'min';
+          secondaryLabel = 'Distance';
+          secondaryUnit = dUnit;
+          dualPoints = completed.map(l => ({
+            date: l.date,
+            primary: l.totalMin !== null ? l.totalMin : 0,
+            secondary: l.totalDist,
+            tooltipRows: [
+              ...(l.totalMin !== null ? [{ label: 'Duration', value: `${l.totalMin} min`, bold: true }] : []),
+              ...(l.totalDist !== null ? [{ label: 'Distance', value: `${l.totalDist} ${dUnit}`, bold: true }] : []),
+              ...(l.avgSetSec ? [{ label: 'Timed', value: U.formatSetTime(Math.round(l.totalSetSec)) }] : [])
+            ],
+            note: [l.doneSets.map(s => s.note).filter(Boolean).join(', '), l.skippedCount > 0 ? `${l.skippedCount} skipped` : ''].filter(Boolean).join(' · ')
+          }));
+          if (minLogs.length >= 2) {
+            const dm = U.round1(minLogs[minLogs.length - 1].totalMin - minLogs[0].totalMin);
+            deltaBadgesHtml = `<span class="badge ${dm >= 0 ? 'badge-olive' : 'badge-neutral'} tabular">${U.fmtSigned(dm, 'min', Number.isInteger(dm) ? 0 : 1)}</span>`;
+          }
+        } else if (distLogs.length) {
+          heroTitle = 'Distance over time';
+          primaryLabel = 'Distance';
+          primaryUnit = dUnit;
+          secondaryLabel = 'Sets';
+          secondaryUnit = 'sets';
+          dualPoints = completed.map(l => ({
+            date: l.date,
+            primary: l.totalDist !== null ? l.totalDist : 0,
+            secondary: null,
+            tooltipRows: [
+              ...(l.totalDist !== null ? [{ label: 'Distance', value: `${l.totalDist} ${dUnit}`, bold: true }] : []),
+              { label: 'Sets', value: `${l.doneSets.length}` },
+              ...(l.avgSetSec ? [{ label: 'Timed', value: U.formatSetTime(Math.round(l.totalSetSec)) }] : [])
+            ],
+            note: [l.doneSets.map(s => s.note).filter(Boolean).join(', '), l.skippedCount > 0 ? `${l.skippedCount} skipped` : ''].filter(Boolean).join(' · ')
+          }));
+          if (distLogs.length >= 2) {
+            const dd = U.round1(distLogs[distLogs.length - 1].totalDist - distLogs[0].totalDist);
+            deltaBadgesHtml = `<span class="badge ${dd >= 0 ? 'badge-olive' : 'badge-neutral'} tabular">${U.fmtSigned(dd, dUnit, Number.isInteger(dd) ? 0 : 1)}</span>`;
+          }
+        } else {
+          heroTitle = 'Completed sessions over time';
+          primaryLabel = 'Sets completed';
+          primaryUnit = 'sets';
+          secondaryLabel = '';
+          secondaryUnit = '';
+          dualPoints = completed.map(l => ({
+            date: l.date,
+            primary: l.doneSets.length,
+            secondary: null,
+            tooltipRows: [
+              { label: 'Completed', value: `${l.doneSets.length} ${l.doneSets.length === 1 ? 'set' : 'sets'}`, bold: true },
+              ...(l.avgSetSec ? [{ label: 'Timed', value: U.formatSetTime(Math.round(l.totalSetSec)) }] : [])
+            ],
+            note: [l.doneSets.map(s => s.note).filter(Boolean).join(', '), l.skippedCount > 0 ? `${l.skippedCount} skipped` : ''].filter(Boolean).join(' · ')
+          }));
         }
       } else if (currentEx.type === 'timed') {
         heroTitle = 'Hold duration over time';
@@ -492,13 +548,33 @@ window.Cadence.Views.Exercises = (function () {
           detail: `Avg ${l.avgSec}s across ${l.doneSets.length} sets`
         }));
       } else {
-        secLabel = 'Duration';
-        secUnit = 'min';
-        secPoints = completed.map(l => ({
-          date: l.date,
-          value: l.totalMin,
-          detail: l.totalDist !== null ? `${l.totalDist} ${dUnit}` : ''
-        }));
+        const minLogs = completed.filter(l => l.totalMin !== null);
+        const distLogs = completed.filter(l => l.totalDist !== null);
+        if (distLogs.length && !minLogs.length) {
+          secLabel = 'Distance';
+          secUnit = dUnit;
+          secPoints = distLogs.map(l => ({
+            date: l.date,
+            value: l.totalDist,
+            detail: l.doneSets.map(s => s.note).filter(Boolean).join(', ')
+          }));
+        } else if (minLogs.length) {
+          secLabel = 'Duration';
+          secUnit = 'min';
+          secPoints = minLogs.map(l => ({
+            date: l.date,
+            value: l.totalMin,
+            detail: l.totalDist !== null ? `${l.totalDist} ${dUnit}` : ''
+          }));
+        } else {
+          secLabel = 'Completed sets';
+          secUnit = 'sets';
+          secPoints = completed.map(l => ({
+            date: l.date,
+            value: l.doneSets.length,
+            detail: l.doneSets.map(s => s.note).filter(Boolean).join(', ')
+          }));
+        }
       }
     }
 
@@ -553,17 +629,36 @@ window.Cadence.Views.Exercises = (function () {
     let kpis = [];
     if (currentEx && completed.length) {
       if (currentEx.type === 'cardio') {
-        const bestMin = Math.max(...completed.map(l => l.totalMin));
-        const bestLog = completed.find(l => l.totalMin === bestMin);
-        const sumMin = U.round1(completed.reduce((a, l) => a + l.totalMin, 0));
+        const minLogs = completed.filter(l => l.totalMin !== null);
         const distLogs = completed.filter(l => l.totalDist !== null);
+        const bestMin = minLogs.length ? Math.max(...minLogs.map(l => l.totalMin)) : null;
+        const bestMinLog = bestMin !== null ? minLogs.find(l => l.totalMin === bestMin) : null;
+        const sumMin = U.round1(minLogs.reduce((a, l) => a + l.totalMin, 0));
+        const bestDist = distLogs.length ? Math.max(...distLogs.map(l => l.totalDist)) : null;
+        const bestDistLog = bestDist !== null ? distLogs.find(l => l.totalDist === bestDist) : null;
         const sumDist = U.round1(distLogs.reduce((a, l) => a + l.totalDist, 0));
-        kpis = [
-          { label: 'Longest session', val: `${bestMin}`, unit: 'min', meta: bestLog ? U.formatDateShort(bestLog.date) : '—' },
-          { label: 'Total time', val: `${sumMin}`, unit: 'min', meta: `~${Math.round(sumMin / completed.length)} min avg` },
-          { label: distLogs.length ? 'Total distance' : 'Sessions', val: distLogs.length ? `${sumDist}` : `${completed.length}`, unit: distLogs.length ? dUnit : '', meta: distLogs.length ? `${U.round1(sumDist / distLogs.length)} ${dUnit} avg` : (freqText || 'Completed') },
-          { label: 'Set completion', val: completionPct !== null ? `${completionPct}%` : '—', unit: '', meta: skippedSetsRange > 0 ? `${doneSetsRange}/${plannedSetsRange} · ${skippedSetsRange} skipped` : `${doneSetsRange}/${plannedSetsRange} completed` }
-        ];
+        if (minLogs.length) {
+          kpis = [
+            { label: 'Longest session', val: `${bestMin}`, unit: 'min', meta: bestMinLog ? U.formatDateShort(bestMinLog.date) : '—' },
+            { label: 'Total time', val: `${sumMin}`, unit: 'min', meta: `~${Math.round(sumMin / minLogs.length)} min avg` },
+            { label: distLogs.length ? 'Total distance' : 'Sessions', val: distLogs.length ? `${sumDist}` : `${completed.length}`, unit: distLogs.length ? dUnit : '', meta: distLogs.length ? `${U.round1(sumDist / distLogs.length)} ${dUnit} avg` : (freqText || 'Completed') },
+            { label: 'Set completion', val: completionPct !== null ? `${completionPct}%` : '—', unit: '', meta: skippedSetsRange > 0 ? `${doneSetsRange}/${plannedSetsRange} · ${skippedSetsRange} skipped` : `${doneSetsRange}/${plannedSetsRange} completed` }
+          ];
+        } else if (distLogs.length) {
+          kpis = [
+            { label: 'Longest distance', val: `${bestDist}`, unit: dUnit, meta: bestDistLog ? U.formatDateShort(bestDistLog.date) : '—' },
+            { label: 'Total distance', val: `${sumDist}`, unit: dUnit, meta: `${U.round1(sumDist / distLogs.length)} ${dUnit} avg` },
+            { label: 'Sessions logged', val: `${completed.length}`, unit: '', meta: freqText || `${doneSetsRange} completed ${doneSetsRange === 1 ? 'set' : 'sets'}` },
+            { label: 'Set completion', val: completionPct !== null ? `${completionPct}%` : '—', unit: '', meta: skippedSetsRange > 0 ? `${doneSetsRange}/${plannedSetsRange} · ${skippedSetsRange} skipped` : `${doneSetsRange}/${plannedSetsRange} completed` }
+          ];
+        } else {
+          kpis = [
+            { label: 'Sessions logged', val: `${completed.length}`, unit: '', meta: freqText || 'Open cardio' },
+            { label: 'Completed sets', val: `${doneSetsRange}`, unit: '', meta: 'Time/distance optional' },
+            { label: 'Timed avg', val: tempoAvgAll !== null ? U.formatSetTime(tempoAvgAll) : '—', unit: '', meta: tempoAvgAll !== null ? 'From mini set timer' : 'Tap ▶ during workout' },
+            { label: 'Set completion', val: completionPct !== null ? `${completionPct}%` : '—', unit: '', meta: skippedSetsRange > 0 ? `${doneSetsRange}/${plannedSetsRange} · ${skippedSetsRange} skipped` : `${doneSetsRange}/${plannedSetsRange} completed` }
+          ];
+        }
       } else if (currentEx.type === 'timed') {
         const bestSec = Math.max(...completed.map(l => l.bestSec));
         const bestLog = completed.find(l => l.bestSec === bestSec);
@@ -863,9 +958,10 @@ window.Cadence.Views.Exercises = (function () {
                         let txt = '';
                         if (currentEx.type === 'cardio') {
                           txt = [
-                            s.durationMin ? `${s.durationMin}m` : '',
-                            s.distance ? `${U.round1(Number(s.distance))} ${dUnit}` : ''
-                          ].filter(Boolean).join(' · ') || 'Cardio';
+                            Number(s.durationMin) > 0 ? `${s.durationMin}m` : '',
+                            Number(s.distance) > 0 ? `${U.round1(Number(s.distance))} ${dUnit}` : '',
+                            s.note || ''
+                          ].filter(Boolean).join(' · ') || 'Completed';
                         } else if (currentEx.type === 'timed') {
                           txt = `${s.durationSec || 0}s`;
                         } else {
@@ -888,7 +984,7 @@ window.Cadence.Views.Exercises = (function () {
                             ${l.skippedCount > 0 ? `<span style="color:var(--ink-faint);margin-left:6px;">(${l.doneSets.length}/${l.allSets.length})</span>` : ''}
                           </td>
                           ${currentEx.type === 'cardio' ? `
-                            <td class="td-right tabular" style="font-weight:600;">${l.doneSets.length ? `${l.totalMin} min` : '—'}</td>
+                            <td class="td-right tabular" style="font-weight:600;">${l.doneSets.length && l.totalMin !== null ? `${l.totalMin} min` : '—'}</td>
                             <td class="td-right tabular" style="color:var(--ink-secondary);">${l.totalDist !== null ? `${l.totalDist} ${U.escapeHtml(dUnit)}` : '—'}</td>
                           ` : currentEx.type === 'timed' ? `
                             <td class="td-right tabular" style="font-weight:600;">${l.doneSets.length ? `${l.bestSec}s` : '—'}</td>

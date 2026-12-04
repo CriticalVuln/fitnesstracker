@@ -17,7 +17,7 @@ window.Cadence.Views.Workouts = (function () {
   let historyFilter = 'all';
   let walksFilter = 'all'; // 'all' | 'walk' | 'run'
   let quickActType = 'walk';
-  let quickActMin = 20;
+  let quickActMin = '';
   let expandedSessionIds = new Set();
   let expandedWalkDates = new Set();
   let templateSplit = 'push';
@@ -58,7 +58,7 @@ window.Cadence.Views.Workouts = (function () {
     for (let i = 0; i < count; i++) {
       if (item.type === 'cardio') {
         sets.push({
-          durationMin: item.defaultMin ?? 25,
+          durationMin: item.defaultMin !== undefined && item.defaultMin !== null && item.defaultMin !== '' && Number(item.defaultMin) > 0 ? Number(item.defaultMin) : '',
           distance: item.defaultDist ?? '',
           note: item.defaultNote || '',
           done: false
@@ -91,7 +91,7 @@ window.Cadence.Views.Workouts = (function () {
       updatedAt: Date.now()
     };
     if (ex.type === 'cardio') {
-      base.defaultMin = first.durationMin ?? 25;
+      base.defaultMin = first.durationMin !== undefined && first.durationMin !== null && first.durationMin !== '' && Number(first.durationMin) > 0 ? Number(first.durationMin) : '';
       base.defaultDist = first.distance ?? '';
       base.defaultNote = first.note || '';
     } else if (ex.type === 'timed') {
@@ -128,7 +128,12 @@ window.Cadence.Views.Workouts = (function () {
       if (!templateIsNewer && last && last.exercise && last.exercise.sets && last.exercise.sets.length && (last.exercise.type || 'strength') === (item.type || 'strength')) {
         sets = last.exercise.sets.map(s => {
           if (item.type === 'cardio') {
-            return { durationMin: s.durationMin ?? 25, distance: s.distance ?? '', note: s.note || '', done: false };
+            return {
+              durationMin: s.durationMin !== undefined && s.durationMin !== null && s.durationMin !== '' && Number(s.durationMin) > 0 ? Number(s.durationMin) : '',
+              distance: s.distance ?? '',
+              note: s.note || '',
+              done: false
+            };
           }
           if (item.type === 'timed') {
             return { durationSec: s.durationSec ?? 60, note: s.note || '', done: false };
@@ -368,7 +373,7 @@ window.Cadence.Views.Workouts = (function () {
   function convertSetsForType(oldSets, newType) {
     const count = Math.max(1, (oldSets || []).length);
     if (newType === 'cardio') {
-      return [{ durationMin: 25, distance: '', note: '', done: false }];
+      return [{ durationMin: '', distance: '', note: '', done: false }];
     }
     if (newType === 'timed') {
       return Array.from({ length: count }, () => ({ durationSec: 60, note: '', done: false }));
@@ -390,10 +395,11 @@ window.Cadence.Views.Workouts = (function () {
     if (type === 'cardio') {
       const first = doneSets[0];
       if (!first) return `Last (${when})`;
-      const bits = [`${first.durationMin || 0} min`];
-      if (first.distance) bits.push(`${U.round1(Number(first.distance))} ${dUnit}`);
+      const bits = [];
+      if (Number(first.durationMin) > 0) bits.push(`${first.durationMin} min`);
+      if (Number(first.distance) > 0) bits.push(`${U.round1(Number(first.distance))} ${dUnit}`);
       if (first.note) bits.push(first.note);
-      return `Last (${when}): ${bits.join(' · ')}${skipNote}`;
+      return `Last (${when}): ${bits.length ? bits.join(' · ') : 'Completed'}${skipNote}`;
     }
     if (type === 'timed') {
       return `Last (${when}): ${doneSets.map(s => `${s.durationSec || 0}s`).join(', ')}${skipNote}`;
@@ -525,19 +531,22 @@ window.Cadence.Views.Workouts = (function () {
                 </div>
               </div>
 
-              <div id="ce-cardio-fields" class="grid-3" hidden>
-                <div class="field">
-                  <label class="field-label" for="ce-min">Minutes</label>
-                  <input type="number" id="ce-min" min="1" max="300" class="input tabular" value="25" />
+              <div id="ce-cardio-fields" class="stack-xs" hidden>
+                <div class="grid-3">
+                  <div class="field">
+                    <label class="field-label" for="ce-min">Minutes (opt.)</label>
+                    <input type="number" id="ce-min" min="0" max="300" class="input tabular" value="" placeholder="Optional" />
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="ce-dist">Distance (${U.escapeHtml(dUnit)})</label>
+                    <input type="number" id="ce-dist" step="0.1" min="0" class="input tabular" value="" placeholder="Optional" />
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="ce-cnote">Pace / incline</label>
+                    <input type="text" id="ce-cnote" maxlength="50" class="input" placeholder="e.g. 2.8 mph" />
+                  </div>
                 </div>
-                <div class="field">
-                  <label class="field-label" for="ce-dist">Distance (${U.escapeHtml(dUnit)})</label>
-                  <input type="number" id="ce-dist" step="0.1" min="0" class="input tabular" value="" placeholder="Optional" />
-                </div>
-                <div class="field">
-                  <label class="field-label" for="ce-cnote">Pace / incline</label>
-                  <input type="text" id="ce-cnote" maxlength="50" class="input" placeholder="e.g. Zone 2" />
-                </div>
+                <span class="field-hint">All cardio fields are optional — leave Minutes blank if you just aim for a distance or pace.</span>
               </div>
 
               <div style="display:flex;justify-content:flex-end;margin-top:4px;">
@@ -605,7 +614,7 @@ window.Cadence.Views.Workouts = (function () {
                 defaultWeight: 0,
                 defaultReps: 10,
                 defaultSec: 60,
-                defaultMin: 25,
+                defaultMin: '',
                 defaultDist: '',
                 defaultNote: '',
                 saveToTemplate: saveTpl,
@@ -633,6 +642,10 @@ window.Cadence.Views.Workouts = (function () {
           const muscle = card.querySelector('#ce-muscle').value.trim() || U.SPLIT_META[split].name;
           const type = typeSel.value;
           if (!name) return;
+          const rawMin = card.querySelector('#ce-min').value.trim();
+          const parsedMin = rawMin === '' ? '' : Math.max(0, Number(rawMin) || 0);
+          const rawDist = card.querySelector('#ce-dist').value.trim();
+          const parsedDist = rawDist === '' ? '' : Math.max(0, Number(rawDist) || 0);
           const payload = {
             name,
             muscle,
@@ -641,8 +654,8 @@ window.Cadence.Views.Workouts = (function () {
             defaultWeight: Math.max(0, Number(card.querySelector('#ce-weight').value) || 0),
             defaultReps: Math.max(1, Number(card.querySelector('#ce-reps').value) || 10),
             defaultSec: Math.max(5, Number(card.querySelector('#ce-sec').value) || 60),
-            defaultMin: Math.max(1, Number(card.querySelector('#ce-min').value) || 25),
-            defaultDist: card.querySelector('#ce-dist').value === '' ? '' : Number(card.querySelector('#ce-dist').value),
+            defaultMin: parsedMin !== '' && parsedMin > 0 ? parsedMin : '',
+            defaultDist: parsedDist !== '' && parsedDist > 0 ? parsedDist : '',
             defaultNote: card.querySelector('#ce-cnote').value.trim(),
             saveToTemplate: shouldSaveTpl(),
             isCustom: true
@@ -924,9 +937,9 @@ window.Cadence.Views.Workouts = (function () {
                     <div class="set-row ${rowClass} ${s.done ? 'is-done' : ''}" data-set-row="${exIdx}:${sIdx}">
                       <span class="set-num tabular">${sIdx + 1}</span>
                       ${ex.type === 'cardio' ? `
-                        <input type="number" step="1" min="0" class="set-input tabular" data-field="durationMin" data-pos="${exIdx}:${sIdx}" value="${s.durationMin ?? ''}" placeholder="30" aria-label="Minutes" />
-                        <input type="number" step="0.1" min="0" class="set-input tabular" data-field="distance" data-pos="${exIdx}:${sIdx}" value="${s.distance !== '' && s.distance !== undefined ? U.round1(Number(s.distance)) : ''}" placeholder="1.5" aria-label="Distance" />
-                        <input type="text" class="set-input is-text cardio-note-col" data-field="note" data-pos="${exIdx}:${sIdx}" value="${U.escapeHtml(s.note || '')}" placeholder="e.g. 10% incline" aria-label="Cardio note" />
+                        <input type="number" step="1" min="0" class="set-input tabular" data-field="durationMin" data-pos="${exIdx}:${sIdx}" value="${s.durationMin !== '' && s.durationMin !== undefined && Number(s.durationMin) > 0 ? s.durationMin : ''}" placeholder="Opt." aria-label="Minutes (optional)" />
+                        <input type="number" step="0.1" min="0" class="set-input tabular" data-field="distance" data-pos="${exIdx}:${sIdx}" value="${s.distance !== '' && s.distance !== undefined && Number(s.distance) > 0 ? U.round1(Number(s.distance)) : ''}" placeholder="Opt." aria-label="Distance (optional)" />
+                        <input type="text" class="set-input is-text cardio-note-col" data-field="note" data-pos="${exIdx}:${sIdx}" value="${U.escapeHtml(s.note || '')}" placeholder="e.g. 2.8 mph" aria-label="Pace or incline (optional)" />
                       ` : ex.type === 'timed' ? `
                         <input type="number" step="5" min="0" class="set-input tabular" data-field="durationSec" data-pos="${exIdx}:${sIdx}" value="${s.durationSec ?? ''}" placeholder="60" aria-label="Seconds" />
                         <input type="text" class="set-input is-text" data-field="note" data-pos="${exIdx}:${sIdx}" value="${U.escapeHtml(s.note || '')}" placeholder="Optional note" aria-label="Hold note" />
@@ -1406,7 +1419,7 @@ window.Cadence.Views.Workouts = (function () {
           return copy;
         };
         if (ex.type === 'cardio') {
-          ex.sets.push(prev ? clonePrev() : { durationMin: 20, distance: '', note: '', done: false });
+          ex.sets.push(prev ? clonePrev() : { durationMin: '', distance: '', note: '', done: false });
         } else if (ex.type === 'timed') {
           ex.sets.push(prev ? clonePrev() : { durationSec: 60, note: '', done: false });
         } else {
@@ -1740,15 +1753,15 @@ window.Cadence.Views.Workouts = (function () {
                       ${t === 'cardio' ? `
                         <label class="routine-mini-field">
                           <span>Minutes</span>
-                          <input type="number" min="1" max="300" class="input tabular" data-tpl-field="defaultMin" data-tpl-idx="${i}" value="${ex.defaultMin ?? 25}" />
+                          <input type="number" min="0" max="300" class="input tabular" data-tpl-field="defaultMin" data-tpl-idx="${i}" value="${ex.defaultMin !== '' && ex.defaultMin !== undefined && Number(ex.defaultMin) > 0 ? ex.defaultMin : ''}" placeholder="—" />
                         </label>
                         <label class="routine-mini-field">
                           <span>Dist (${U.escapeHtml(dUnit)})</span>
-                          <input type="number" step="0.1" min="0" class="input tabular" data-tpl-field="defaultDist" data-tpl-idx="${i}" value="${ex.defaultDist !== '' && ex.defaultDist !== undefined ? U.round1(Number(ex.defaultDist)) : ''}" placeholder="—" />
+                          <input type="number" step="0.1" min="0" class="input tabular" data-tpl-field="defaultDist" data-tpl-idx="${i}" value="${ex.defaultDist !== '' && ex.defaultDist !== undefined && Number(ex.defaultDist) > 0 ? U.round1(Number(ex.defaultDist)) : ''}" placeholder="—" />
                         </label>
                         <label class="routine-mini-field">
                           <span>Pace / Incline</span>
-                          <input type="text" maxlength="50" class="input is-wide" data-tpl-field="defaultNote" data-tpl-idx="${i}" value="${U.escapeHtml(ex.defaultNote || '')}" placeholder="Optional" />
+                          <input type="text" maxlength="50" class="input is-wide" data-tpl-field="defaultNote" data-tpl-idx="${i}" value="${U.escapeHtml(ex.defaultNote || '')}" placeholder="e.g. 2.8 mph" />
                         </label>
                       ` : t === 'timed' ? `
                         <label class="routine-mini-field">
@@ -1831,8 +1844,9 @@ window.Cadence.Views.Workouts = (function () {
         let val;
         if (field === 'defaultNote') {
           val = inp.value;
-        } else if (field === 'defaultDist') {
-          val = inp.value === '' ? '' : Math.max(0, Number(inp.value) || 0);
+        } else if (field === 'defaultDist' || field === 'defaultMin') {
+          const parsed = inp.value === '' ? '' : Math.max(0, Number(inp.value) || 0);
+          val = parsed !== '' && parsed > 0 ? parsed : '';
         } else if (field === 'defaultSets') {
           val = Math.max(1, Math.min(12, Number(inp.value) || 1));
         } else {
@@ -1894,7 +1908,7 @@ window.Cadence.Views.Workouts = (function () {
               defaultWeight: ex.defaultWeight ?? 0,
               defaultReps: ex.defaultReps ?? 10,
               defaultSec: ex.defaultSec ?? 60,
-              defaultMin: ex.defaultMin ?? 25,
+              defaultMin: ex.defaultMin !== undefined && ex.defaultMin !== null && ex.defaultMin !== '' && Number(ex.defaultMin) > 0 ? Number(ex.defaultMin) : '',
               updatedAt: Date.now()
             };
             if (type !== (ex.type || 'strength')) delete updated.defaultSetList;
@@ -2213,8 +2227,8 @@ window.Cadence.Views.Workouts = (function () {
     const dUnit = U.distUnit(unit);
     let mType = existing ? (existing.type === 'run' ? 'run' : 'walk') : 'walk';
     const defDate = existing ? existing.date : (defaultDate || U.todayKey());
-    const defMin = existing ? existing.durationMin : 20;
-    const defDist = existing && existing.distance !== '' && existing.distance !== undefined
+    const defMin = existing && Number(existing.durationMin) > 0 ? existing.durationMin : '';
+    const defDist = existing && existing.distance !== '' && existing.distance !== undefined && Number(existing.distance) > 0
       ? U.round1(Number(existing.distance))
       : '';
     const defNote = existing ? (existing.note || '') : '';
@@ -2230,23 +2244,23 @@ window.Cadence.Views.Workouts = (function () {
               <button type="button" class="${mType === 'walk' ? 'is-active' : ''}" data-mact-type="walk">Walk</button>
               <button type="button" class="${mType === 'run' ? 'is-active' : ''}" data-mact-type="run">Run</button>
             </div>
-            <input type="date" id="ma-date" class="input" style="width:auto;padding:6px 10px;font-size:var(--text-xs);" value="${U.escapeHtml(defDate)}" required />
+            <input type="date" id="ma-date" class="input" style="width:auto;padding:6px 10px;font-size:var(--text-xs);" value="${U.escapeHtml(defDate)}" />
           </div>
 
           <div class="field">
-            <span class="field-label">Quick duration</span>
+            <span class="field-label">Quick duration (optional)</span>
             <div class="preset-chips" role="group" aria-label="Duration presets">
               ${presets.map(m => `
-                <button type="button" class="preset-chip tabular ${Number(defMin) === m ? 'is-active' : ''}" data-mact-preset="${m}">${m}m</button>
+                <button type="button" class="preset-chip tabular ${defMin !== '' && Number(defMin) === m ? 'is-active' : ''}" data-mact-preset="${m}">${m}m</button>
               `).join('')}
             </div>
           </div>
 
           <div class="grid-2">
             <div class="field">
-              <label class="field-label" for="ma-min">Minutes</label>
+              <label class="field-label" for="ma-min">Minutes (optional)</label>
               <div class="input-with-unit">
-                <input type="number" id="ma-min" min="1" max="600" step="1" class="input tabular" value="${defMin}" required />
+                <input type="number" id="ma-min" min="0" max="600" step="1" class="input tabular" value="${defMin}" placeholder="—" />
                 <span class="input-unit-tag">min</span>
               </div>
             </div>
@@ -2260,10 +2274,10 @@ window.Cadence.Views.Workouts = (function () {
           </div>
 
           <div class="field">
-            <label class="field-label" for="ma-note">Label / note (optional)</label>
-            <input type="text" id="ma-note" class="input" maxlength="80" value="${U.escapeHtml(defNote)}" placeholder="e.g. Morning walk, lunch loop, after dinner..." />
+            <label class="field-label" for="ma-note">Pace / note (optional)</label>
+            <input type="text" id="ma-note" class="input" maxlength="80" value="${U.escapeHtml(defNote)}" placeholder="e.g. 2.8 mph, pre-workout, post-workout..." />
           </div>
-          <p class="field-hint">Kept separate from your Push / Pull / Legs / Core rotation and grouped neatly by day.</p>
+          <p class="field-hint">All fields are optional — enter just distance, pace, time, or none. Grouped neatly by day.</p>
         </form>
       `,
       footerHtml: `
@@ -2294,7 +2308,8 @@ window.Cadence.Views.Workouts = (function () {
 
         card.querySelectorAll('[data-mact-preset]').forEach(btn => {
           btn.addEventListener('click', () => {
-            minInp.value = btn.getAttribute('data-mact-preset');
+            const val = btn.getAttribute('data-mact-preset');
+            minInp.value = minInp.value === val ? '' : val;
             syncChips();
           });
         });
@@ -2303,26 +2318,31 @@ window.Cadence.Views.Workouts = (function () {
 
         card.querySelector('#modal-act-form').addEventListener('submit', (e) => {
           e.preventDefault();
-          const mins = Math.round(Number(minInp.value));
-          if (!Number.isFinite(mins) || mins < 1) {
-            UI.toast('Enter at least 1 minute.', 'x');
-            return;
-          }
+          const rawMin = minInp.value.trim();
+          const mins = rawMin === '' ? '' : Math.max(0, Math.round(Number(rawMin) || 0));
+          const cleanMin = mins !== '' && mins > 0 ? mins : '';
           const savedDate = dateInp.value || U.todayKey();
-          const distVal = distInp.value === '' ? '' : Number(distInp.value);
+          const rawDist = distInp.value.trim();
+          const distVal = rawDist === '' ? '' : Math.max(0, Number(rawDist) || 0);
+          const cleanDist = distVal !== '' && distVal > 0 ? distVal : '';
+          const noteVal = noteInp.value.trim();
           expandedWalkDates.add(savedDate);
           close();
           Store.upsertActivity({
             id: existing ? existing.id : null,
             date: savedDate,
             type: mType,
-            durationMin: mins,
-            distance: distVal,
-            note: noteInp.value
+            durationMin: cleanMin,
+            distance: cleanDist,
+            note: noteVal
           });
+          const detailBits = [];
+          if (cleanMin) detailBits.push(`${cleanMin} min`);
+          if (cleanDist) detailBits.push(`${U.round1(cleanDist)} ${dUnit}`);
+          if (!detailBits.length && noteVal) detailBits.push(noteVal);
           UI.toast(existing
             ? `Updated ${mType}`
-            : `Logged ${mins} min ${mType}${distVal ? ` (${U.round1(distVal)} ${dUnit})` : ''}`);
+            : `Logged ${mType}${detailBits.length ? ` (${detailBits.join(' · ')})` : ''}`);
         });
       }
     });
@@ -2352,19 +2372,31 @@ window.Cadence.Views.Workouts = (function () {
         <section class="grid-3" aria-label="Walks and runs summary">
           <div class="stat-card">
             <div class="stat-label">Today</div>
-            <div class="stat-value tabular">${todaySum.totalMin}<span class="unit">min</span></div>
+            <div class="stat-value tabular">
+              ${todaySum.totalMin > 0
+                ? `${todaySum.totalMin}<span class="unit">min</span>`
+                : (todaySum.totalDist > 0
+                    ? `${todaySum.totalDist}<span class="unit">${U.escapeHtml(dUnit)}</span>`
+                    : (todaySum.count > 0 ? `${todaySum.count}<span class="unit">${todaySum.count === 1 ? 'log' : 'logs'}</span>` : `0<span class="unit">min</span>`))}
+            </div>
             <div class="stat-meta tabular">
               ${todaySum.count > 0
-                ? `${U.escapeHtml(U.formatActivityCounts(todaySum.walks, todaySum.runs))}${todaySum.totalDist > 0 ? ` · ${todaySum.totalDist} ${U.escapeHtml(dUnit)}` : ''}`
+                ? `${U.escapeHtml(U.formatActivityCounts(todaySum.walks, todaySum.runs))}${todaySum.totalMin > 0 && todaySum.totalDist > 0 ? ` · ${todaySum.totalDist} ${U.escapeHtml(dUnit)}` : ''}`
                 : 'None logged yet today'}
             </div>
           </div>
           <div class="stat-card">
             <div class="stat-label">This week</div>
-            <div class="stat-value tabular">${weekSum.totalMin}<span class="unit">min</span></div>
+            <div class="stat-value tabular">
+              ${weekSum.totalMin > 0
+                ? `${weekSum.totalMin}<span class="unit">min</span>`
+                : (weekSum.totalDist > 0
+                    ? `${weekSum.totalDist}<span class="unit">${U.escapeHtml(dUnit)}</span>`
+                    : (weekSum.count > 0 ? `${weekSum.count}<span class="unit">${weekSum.count === 1 ? 'log' : 'logs'}</span>` : `0<span class="unit">min</span>`))}
+            </div>
             <div class="stat-meta tabular">
               ${weekSum.count > 0
-                ? `${U.escapeHtml(U.formatActivityCounts(weekSum.walks, weekSum.runs))}${weekSum.totalDist > 0 ? ` · ${weekSum.totalDist} ${U.escapeHtml(dUnit)}` : ''}`
+                ? `${U.escapeHtml(U.formatActivityCounts(weekSum.walks, weekSum.runs))}${weekSum.totalMin > 0 && weekSum.totalDist > 0 ? ` · ${weekSum.totalDist} ${U.escapeHtml(dUnit)}` : ''}`
                 : 'Mon–Sun total'}
             </div>
           </div>
@@ -2394,15 +2426,15 @@ window.Cadence.Views.Workouts = (function () {
 
             <div class="preset-chips" role="group" aria-label="Quick duration presets">
               ${presets.map(m => `
-                <button type="button" class="preset-chip tabular ${quickActMin === m ? 'is-active' : ''}" data-qact-preset="${m}">${m}m</button>
+                <button type="button" class="preset-chip tabular ${quickActMin !== '' && Number(quickActMin) === m ? 'is-active' : ''}" data-qact-preset="${m}">${m}m</button>
               `).join('')}
             </div>
 
             <div class="activity-inline-grid">
               <div class="field">
-                <label class="field-label" for="qa-min">Minutes</label>
+                <label class="field-label" for="qa-min">Min (opt.)</label>
                 <div class="input-with-unit">
-                  <input type="number" id="qa-min" min="1" max="600" step="1" class="input tabular" value="${quickActMin}" required />
+                  <input type="number" id="qa-min" min="0" max="600" step="1" class="input tabular" value="${quickActMin}" placeholder="—" />
                   <span class="input-unit-tag">min</span>
                 </div>
               </div>
@@ -2414,8 +2446,8 @@ window.Cadence.Views.Workouts = (function () {
                 </div>
               </div>
               <div class="field act-note-field">
-                <label class="field-label" for="qa-note">Note (optional)</label>
-                <input type="text" id="qa-note" maxlength="80" class="input" placeholder="e.g. Morning walk, lunch loop, after dinner..." />
+                <label class="field-label" for="qa-note">Pace / note (optional)</label>
+                <input type="text" id="qa-note" maxlength="80" class="input" placeholder="e.g. 2.8 mph, pre-workout, post-workout..." />
               </div>
               <div class="act-submit-wrap">
                 <button type="submit" class="btn btn-primary" id="qa-submit-btn" style="width:100%;">
@@ -2451,8 +2483,10 @@ window.Cadence.Views.Workouts = (function () {
             const rel = U.formatRelativeDay(grp.date);
             const med = U.formatDateMedium(grp.date);
             const titleText = (rel === 'Today' || rel === 'Yesterday') ? `${rel} · ${med}` : med;
-            const totalsBits = [`${grp.summary.totalMin} min`];
+            const totalsBits = [];
+            if (grp.summary.totalMin > 0) totalsBits.push(`${grp.summary.totalMin} min`);
             if (grp.summary.totalDist > 0) totalsBits.push(`${grp.summary.totalDist} ${dUnit}`);
+            const totalsText = totalsBits.length ? totalsBits.join(' · ') : 'Logged';
             return `
               <article class="history-card" data-act-day="${grp.date}">
                 <button type="button" class="history-head" data-toggle-wday="${grp.date}" aria-expanded="${open}">
@@ -2467,7 +2501,7 @@ window.Cadence.Views.Workouts = (function () {
                   </div>
                   <div style="display:inline-flex;align-items:center;gap:14px;flex-shrink:0;">
                     <span class="tabular" style="font-size:var(--text-sm);font-weight:600;color:var(--ink-primary);">
-                      ${U.escapeHtml(totalsBits.join(' · '))}
+                      ${U.escapeHtml(totalsText)}
                     </span>
                     <span style="width:16px;height:16px;color:var(--ink-muted);transition:transform 180ms;transform:rotate(${open ? 180 : 0}deg);">${Icons.chevronDown}</span>
                   </div>
@@ -2476,23 +2510,26 @@ window.Cadence.Views.Workouts = (function () {
                 ${open ? `
                   <div class="history-body">
                     <div>
-                      ${grp.items.map(item => `
+                      ${grp.items.map(item => {
+                        const rowBits = [];
+                        if (Number(item.durationMin) > 0) rowBits.push(`${item.durationMin} min`);
+                        if (Number(item.distance) > 0) rowBits.push(`${U.round1(Number(item.distance))} ${dUnit}`);
+                        return `
                         <div class="activity-sub-row">
                           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;flex:1;">
                             <span class="badge ${item.type === 'run' ? 'badge-run' : 'badge-walk'}" style="font-size:0.68rem;">
                               ${item.type === 'run' ? 'Run' : 'Walk'}
                             </span>
-                            <span class="tabular" style="font-weight:600;font-size:var(--text-sm);color:var(--ink-primary);">
-                              ${item.durationMin} min${item.distance ? ` · ${U.round1(Number(item.distance))} ${U.escapeHtml(dUnit)}` : ''}
-                            </span>
-                            ${item.note ? `<span style="font-size:var(--text-xs);color:var(--ink-secondary);">${U.escapeHtml(item.note)}</span>` : ''}
+                            ${rowBits.length ? `<span class="tabular" style="font-weight:600;font-size:var(--text-sm);color:var(--ink-primary);">${U.escapeHtml(rowBits.join(' · '))}</span>` : ''}
+                            ${item.note ? `<span style="font-size:var(--text-xs);color:var(--ink-secondary);">${U.escapeHtml(item.note)}</span>` : (!rowBits.length ? `<span style="font-size:var(--text-xs);color:var(--ink-muted);">Logged</span>` : '')}
                           </div>
                           <div style="display:inline-flex;align-items:center;gap:2px;flex-shrink:0;">
                             <button type="button" class="btn-icon" style="width:30px;height:30px;" data-edit-act="${item.id}" aria-label="Edit entry">${Icons.edit}</button>
                             <button type="button" class="btn-icon is-danger" style="width:30px;height:30px;" data-del-act="${item.id}" aria-label="Delete entry">${Icons.trash}</button>
                           </div>
                         </div>
-                      `).join('')}
+                      `;
+                      }).join('')}
                     </div>
                     <div style="display:flex;justify-content:flex-end;margin-top:8px;">
                       <button type="button" class="btn btn-ghost btn-sm" data-add-for-day="${grp.date}">${Icons.plus} Add another for ${U.escapeHtml(rel === 'Today' || rel === 'Yesterday' ? rel.toLowerCase() : U.formatDateShort(grp.date))}</button>
@@ -2529,36 +2566,43 @@ window.Cadence.Views.Workouts = (function () {
 
     container.querySelectorAll('[data-qact-preset]').forEach(btn => {
       btn.addEventListener('click', () => {
-        quickActMin = Number(btn.getAttribute('data-qact-preset'));
+        const val = Number(btn.getAttribute('data-qact-preset'));
+        quickActMin = quickActMin === val ? '' : val;
         minInp.value = quickActMin;
         syncPresetChips();
       });
     });
 
     minInp.addEventListener('input', () => {
-      const v = Number(minInp.value);
-      if (Number.isFinite(v) && v > 0) quickActMin = v;
+      const raw = minInp.value.trim();
+      const v = Number(raw);
+      quickActMin = raw === '' || !Number.isFinite(v) || v <= 0 ? '' : v;
       syncPresetChips();
     });
 
     container.querySelector('#inline-walk-form').addEventListener('submit', (e) => {
       e.preventDefault();
-      const mins = Math.round(Number(minInp.value));
-      if (!Number.isFinite(mins) || mins < 1) {
-        UI.toast('Enter at least 1 minute.', 'x');
-        return;
-      }
+      const rawMin = minInp.value.trim();
+      const parsedMin = rawMin === '' ? '' : Math.max(0, Math.round(Number(rawMin) || 0));
+      const cleanMin = parsedMin !== '' && parsedMin > 0 ? parsedMin : '';
       const d = dateInp.value || today;
-      const distVal = distInp.value === '' ? '' : Number(distInp.value);
+      const rawDist = distInp.value.trim();
+      const parsedDist = rawDist === '' ? '' : Math.max(0, Number(rawDist) || 0);
+      const cleanDist = parsedDist !== '' && parsedDist > 0 ? parsedDist : '';
+      const noteVal = noteInp.value.trim();
       expandedWalkDates.add(d);
       Store.upsertActivity({
         date: d,
         type: quickActType,
-        durationMin: mins,
-        distance: distVal,
-        note: noteInp.value
+        durationMin: cleanMin,
+        distance: cleanDist,
+        note: noteVal
       });
-      UI.toast(`Logged ${mins} min ${quickActType}${distVal ? ` (${U.round1(distVal)} ${dUnit})` : ''}`);
+      const detailBits = [];
+      if (cleanMin) detailBits.push(`${cleanMin} min`);
+      if (cleanDist) detailBits.push(`${U.round1(cleanDist)} ${dUnit}`);
+      if (!detailBits.length && noteVal) detailBits.push(noteVal);
+      UI.toast(`Logged ${quickActType}${detailBits.length ? ` (${detailBits.join(' · ')})` : ''}`);
     });
 
     container.querySelectorAll('[data-wfilter]').forEach(btn => {
@@ -2597,7 +2641,10 @@ window.Cadence.Views.Workouts = (function () {
         const found = (Store.getState().activities || []).find(a => a.id === id);
         if (!found) return;
         Store.deleteActivity(id);
-        UI.toast(`Removed ${found.durationMin} min ${found.type}`, 'trash');
+        const delBits = [];
+        if (Number(found.durationMin) > 0) delBits.push(`${found.durationMin} min`);
+        else if (Number(found.distance) > 0) delBits.push(`${U.round1(Number(found.distance))} ${dUnit}`);
+        UI.toast(`Removed ${delBits.length ? `${delBits.join(' ')} ` : ''}${found.type}`, 'trash');
       });
     });
   }

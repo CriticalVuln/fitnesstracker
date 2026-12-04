@@ -759,9 +759,9 @@ window.Cadence.Views.Today = (function () {
               </div>
               <div style="font-size:var(--text-xs);color:var(--ink-muted);" class="tabular">
                 ${todayActSum.count > 0
-                  ? `Today: <strong style="color:var(--ink-secondary);">${U.escapeHtml(U.formatActivityCounts(todayActSum.walks, todayActSum.runs))} · ${todayActSum.totalMin} min${todayActSum.totalDist > 0 ? ` · ${todayActSum.totalDist} ${dUnit}` : ''}</strong>`
+                  ? `Today: <strong style="color:var(--ink-secondary);">${U.escapeHtml(U.formatActivityCounts(todayActSum.walks, todayActSum.runs))}${todayActSum.totalMin > 0 ? ` · ${todayActSum.totalMin} min` : ''}${todayActSum.totalDist > 0 ? ` · ${todayActSum.totalDist} ${dUnit}` : ''}</strong>`
                   : (weekActSum.count > 0
-                      ? `None logged today · ${weekActSum.totalMin} min this week`
+                      ? `None logged today · ${weekActSum.totalMin > 0 ? `${weekActSum.totalMin} min` : (weekActSum.totalDist > 0 ? `${weekActSum.totalDist} ${dUnit}` : U.escapeHtml(U.formatActivityCounts(weekActSum.walks, weekActSum.runs)))} this week`
                       : 'Tracked separately from your 4-day split')}
               </div>
             </div>
@@ -779,7 +779,7 @@ window.Cadence.Views.Today = (function () {
             <span class="card-kicker">This week's rhythm</span>
             <span style="font-size:var(--text-xs);color:var(--ink-secondary);" class="tabular">
               <strong>${weekWeighCount}</strong>/${settings.weeklyWeighGoal || 7} weigh-ins &nbsp;·&nbsp;
-              <strong>${weekWorkoutCount}</strong>/${settings.weeklyWorkoutGoal || 4} workouts${weekComp.avgPct !== null && weekComp.skippedSets > 0 ? ` (${weekComp.avgPct}% sets)` : ''}${weekActSum.count > 0 ? ` &nbsp;·&nbsp; <strong>${weekActSum.totalMin}m</strong> walks/runs` : ''}
+              <strong>${weekWorkoutCount}</strong>/${settings.weeklyWorkoutGoal || 4} workouts${weekComp.avgPct !== null && weekComp.skippedSets > 0 ? ` (${weekComp.avgPct}% sets)` : ''}${weekActSum.count > 0 ? ` &nbsp;·&nbsp; <strong>${weekActSum.totalMin > 0 ? `${weekActSum.totalMin}m` : (weekActSum.totalDist > 0 ? `${weekActSum.totalDist} ${dUnit}` : `${weekActSum.count}`)}</strong> walks/runs` : ''}
             </span>
           </div>
           <div class="rhythm-strip">
@@ -794,7 +794,10 @@ window.Cadence.Views.Today = (function () {
               const wkTip = spMeta
                 ? ` · ${spMeta.name}${wkInfo.isFull ? ' (100%)' : ` (${wkInfo.totalSets}/${wkInfo.plannedSets} sets · ${wkInfo.completionPct}%)`}`
                 : '';
-              const tipAct = dayActSum ? ` · ${U.formatActivityCounts(dayActSum.walks, dayActSum.runs)} (${dayActSum.totalMin}m)` : '';
+              const tipActDetail = dayActSum
+                ? [dayActSum.totalMin > 0 ? `${dayActSum.totalMin}m` : '', dayActSum.totalDist > 0 ? `${dayActSum.totalDist} ${dUnit}` : ''].filter(Boolean).join(' · ')
+                : '';
+              const tipAct = dayActSum ? ` · ${U.formatActivityCounts(dayActSum.walks, dayActSum.runs)}${tipActDetail ? ` (${tipActDetail})` : ''}` : '';
               return `
                 <div class="rhythm-day ${isToday ? 'is-today' : ''}" title="${U.escapeHtml(U.formatDateMedium(dk))}${weighed ? ' · Weighed in' : ''}${U.escapeHtml(wkTip)}${U.escapeHtml(tipAct)}">
                   <span class="rhythm-day-name">${dayNames[i]}</span>

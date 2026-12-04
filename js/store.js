@@ -170,8 +170,12 @@ window.Cadence.Store = (function () {
 
   /* ---- Daily Walks & Runs (Lightweight Activities, Separate from 4-Day Split) ---- */
   function upsertActivity(item) {
-    const durationMin = Math.max(1, Math.round(Number(item.durationMin) || 0));
-    if (!item.date || !Number.isFinite(durationMin) || durationMin <= 0) return null;
+    if (!item.date) return null;
+    const rawMin = item.durationMin;
+    const parsedMin = rawMin === '' || rawMin === null || rawMin === undefined
+      ? ''
+      : Math.max(0, Math.round(Number(rawMin) || 0));
+    const durationMin = parsedMin !== '' && parsedMin > 0 ? parsedMin : '';
     const rawDist = item.distance;
     const distance = rawDist === '' || rawDist === null || rawDist === undefined
       ? ''

@@ -92,7 +92,10 @@ window.Cadence.Views.Progress = (function () {
           ? `${U.SPLIT_META[sp].name} workout (100%)`
           : `${U.SPLIT_META[sp].name} · ${wkInfo.totalSets}/${wkInfo.plannedSets} sets (${wkInfo.completionPct}%)`);
       }
-      if (dayActSum) tipParts.push(`${U.formatActivityCounts(dayActSum.walks, dayActSum.runs)} (${dayActSum.totalMin}m)`);
+      if (dayActSum) {
+        const dBits = [dayActSum.totalMin > 0 ? `${dayActSum.totalMin}m` : '', dayActSum.totalDist > 0 ? `${dayActSum.totalDist}` : ''].filter(Boolean).join(' · ');
+        tipParts.push(`${U.formatActivityCounts(dayActSum.walks, dayActSum.runs)}${dBits ? ` (${dBits})` : ''}`);
+      }
       if (weighed) tipParts.push('Weighed in');
       if (!sp && !dayActSum && !weighed && !isFuture) tipParts.push('Rest / no log');
 
@@ -339,11 +342,17 @@ window.Cadence.Views.Progress = (function () {
           if (doneSets.length > 0) completedSessions++;
           for (const s of doneSets) {
             if (c.type === 'cardio') {
-              const sc = Number(s.durationMin) || 0;
+              const mins = Number(s.durationMin) || 0;
+              const dist = Number(s.distance) || 0;
+              const sc = mins > 0 ? mins * 1000 + dist : dist;
               if (sc >= bestScore) {
                 bestScore = sc;
                 bestDate = log.date;
-                bestText = `${sc} min${s.distance ? ` · ${U.round1(Number(s.distance))} ${dUnit}` : ''}`;
+                const bits = [];
+                if (mins > 0) bits.push(`${mins} min`);
+                if (dist > 0) bits.push(`${U.round1(dist)} ${dUnit}`);
+                if (!bits.length && s.note) bits.push(s.note);
+                bestText = bits.length ? bits.join(' · ') : 'Completed';
               }
             } else if (c.type === 'timed') {
               const sc = Number(s.durationSec) || 0;
@@ -621,9 +630,9 @@ window.Cadence.Views.Progress = (function () {
                   <div class="card-kicker">Daily walks &amp; runs (${period === '30' ? '30 days' : 'all time'})</div>
                   <div style="font-size:var(--text-sm);color:var(--ink-secondary);margin-top:2px;" class="tabular">
                     <strong style="color:var(--ink-primary);">${U.escapeHtml(U.formatActivityCounts(actSum.walks, actSum.runs))}</strong>
-                    &nbsp;·&nbsp; <strong style="color:var(--ink-primary);">${actSum.totalMin} min</strong>
+                    ${actSum.totalMin > 0 ? `&nbsp;·&nbsp; <strong style="color:var(--ink-primary);">${actSum.totalMin} min</strong>` : ''}
                     ${actSum.totalDist > 0 ? `&nbsp;·&nbsp; <strong style="color:var(--ink-primary);">${actSum.totalDist} ${U.escapeHtml(dUnit)}</strong>` : ''}
-                    &nbsp;·&nbsp; ${actSum.activeDays} active ${actSum.activeDays === 1 ? 'day' : 'days'} (~${Math.round(actSum.totalMin / Math.max(1, actSum.activeDays))}m/day)
+                    &nbsp;·&nbsp; ${actSum.activeDays} active ${actSum.activeDays === 1 ? 'day' : 'days'}${actSum.totalMin > 0 ? ` (~${Math.round(actSum.totalMin / Math.max(1, actSum.activeDays))}m/day)` : ''}
                   </div>
                 </div>
               </div>

@@ -110,6 +110,11 @@ window.Cadence.App = (function () {
 
   function syncSessionTimerUI() {
     const { elapsedSec, running } = getSessionTimerState();
+    const saved = Store.getDraft();
+    const activeSet = saved && saved.activeSetTimer && saved.activeSetTimer.startedAt
+      ? saved.activeSetTimer
+      : null;
+    const setRunning = Boolean(activeSet);
     const topBtn = document.getElementById('topbar-session-btn');
     if (topBtn) {
       if (running && currentRouteId !== 'workouts') {
@@ -123,9 +128,12 @@ window.Cadence.App = (function () {
     if (Views.Workouts && Views.Workouts.updateSessionTimerDisplay) {
       Views.Workouts.updateSessionTimerDisplay(elapsedSec, running);
     }
-    if (running && !sessionTickInterval) {
-      sessionTickInterval = setInterval(syncSessionTimerUI, 500);
-    } else if (!running && sessionTickInterval) {
+    if (Views.Workouts && Views.Workouts.updateActiveSetTimerDisplay) {
+      Views.Workouts.updateActiveSetTimerDisplay(activeSet);
+    }
+    if ((running || setRunning) && !sessionTickInterval) {
+      sessionTickInterval = setInterval(syncSessionTimerUI, 300);
+    } else if (!running && !setRunning && sessionTickInterval) {
       clearInterval(sessionTickInterval);
       sessionTickInterval = null;
     }

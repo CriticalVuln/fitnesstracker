@@ -233,6 +233,14 @@ window.Cadence.Utils = (function () {
     return `${mins}:${String(rem).padStart(2, '0')}`;
   }
 
+  function formatSetTime(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    if (s < 60) return `${s}s`;
+    const mins = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${mins}:${String(rem).padStart(2, '0')}`;
+  }
+
   /* ---- Weight Analytics ---- */
   function sortWeightsAsc(weights) {
     return [...weights].sort((a, b) => a.date.localeCompare(b.date));
@@ -693,6 +701,7 @@ window.Cadence.Utils = (function () {
     distUnit,
     formatDuration,
     formatElapsed,
+    formatSetTime,
     sortWeightsAsc,
     computeTrendSeries,
     getTargetWeightForDate,

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cadence — Shared UI Helpers (Toasts, Modals, Downloads)
+   Cadence — Shared UI Helpers (Toasts, Modals with Mobile Scroll Lock, Downloads)
    ========================================================================== */
 
 window.Cadence = window.Cadence || {};
@@ -8,6 +8,29 @@ window.Cadence.UI = (function () {
   const { escapeHtml } = window.Cadence.Utils;
   const Icons = window.Cadence.Icons;
 
+  let lockedScrollY = 0;
+  let isScrollLocked = false;
+  let activeKeyHandler = null;
+  let activeViewportHandler = null;
+
+  function lockBodyScroll() {
+    if (isScrollLocked) return;
+    lockedScrollY = window.scrollY || window.pageYOffset || 0;
+    document.documentElement.classList.add('is-modal-open');
+    document.body.classList.add('is-modal-open');
+    document.body.style.top = `-${lockedScrollY}px`;
+    isScrollLocked = true;
+  }
+
+  function unlockBodyScroll() {
+    if (!isScrollLocked) return;
+    document.documentElement.classList.remove('is-modal-open');
+    document.body.classList.remove('is-modal-open');
+    document.body.style.top = '';
+    isScrollLocked = false;
+    window.scrollTo({ top: lockedScrollY, behavior: 'instant' });
+  }
+
   function toast(message, icon = 'check') {
     const region = document.getElementById('toast-region');
     if (!region) return;
@@ -15,7 +38,7 @@ window.Cadence.UI = (function () {
     el.className = 'toast';
     el.setAttribute('role', 'status');
     el.innerHTML = `
-      <span style="width:16px;height:16px;color:#e89b6e;display:grid;place-items:center;">${Icons[icon] || Icons.check}</span>
+      <span style="width:16px;height:16px;color:#e89b6e;display:grid;place-items:center;flex-shrink:0;">${Icons[icon] || Icons.check}</span>
       <span>${escapeHtml(message)}</span>
     `;
     region.appendChild(el);
@@ -26,14 +49,33 @@ window.Cadence.UI = (function () {
   }
 
   function closeModal() {
+    if (activeKeyHandler) {
+      window.removeEventListener('keydown', activeKeyHandler);
+      activeKeyHandler = null;
+    }
+    if (activeViewportHandler && window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', activeViewportHandler);
+      window.visualViewport.removeEventListener('scroll', activeViewportHandler);
+      activeViewportHandler = null;
+    }
     const root = document.getElementById('modal-root');
     if (root) root.innerHTML = '';
-    document.body.style.overflow = '';
+    unlockBodyScroll();
   }
 
   function openModal({ title, bodyHtml, footerHtml = '', onMount = null, maxWidth = 480 }) {
     const root = document.getElementById('modal-root');
     if (!root) return;
+
+    if (activeKeyHandler) {
+      window.removeEventListener('keydown', activeKeyHandler);
+      activeKeyHandler = null;
+    }
+    if (activeViewportHandler && window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', activeViewportHandler);
+      activeViewportHandler = null;
+    }
+
     root.innerHTML = `
       <div class="modal-backdrop" data-modal-backdrop>
         <div class="modal-card" style="max-width:${maxWidth}px" role="dialog" aria-modal="true" aria-labelledby="modal-title-el">
@@ -46,24 +88,48 @@ window.Cadence.UI = (function () {
         </div>
       </div>
     `;
-    document.body.style.overflow = 'hidden';
+    lockBodyScroll();
 
     const backdrop = root.querySelector('[data-modal-backdrop]');
+    const card = root.querySelector('.modal-card');
+
     backdrop.addEventListener('click', (e) => {
       if (e.target === backdrop || e.target.closest('[data-modal-close]')) {
         closeModal();
       }
     });
 
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        closeModal();
-        window.removeEventListener('keydown', onKey);
+    // Prevent iOS Safari / mobile browsers from scrolling the page behind the backdrop
+    backdrop.addEventListener('touchmove', (e) => {
+      if (!e.target.closest('.modal-body')) {
+        e.preventDefault();
       }
-    };
-    window.addEventListener('keydown', onKey);
+    }, { passive: false });
 
-    if (onMount) onMount(root.querySelector('.modal-card'), closeModal);
+    // Adapt modal height cleanly when the mobile virtual keyboard appears
+    if (window.visualViewport) {
+      const syncViewport = () => {
+        const vh = window.visualViewport.height;
+        const top = window.visualViewport.offsetTop || 0;
+        if (vh && card) {
+          backdrop.style.top = `${top}px`;
+          backdrop.style.bottom = 'auto';
+          backdrop.style.height = `${vh}px`;
+          card.style.maxHeight = `${Math.max(240, Math.round(vh - 24))}px`;
+        }
+      };
+      syncViewport();
+      activeViewportHandler = syncViewport;
+      window.visualViewport.addEventListener('resize', syncViewport);
+      window.visualViewport.addEventListener('scroll', syncViewport);
+    }
+
+    activeKeyHandler = (e) => {
+      if (e.key === 'Escape') closeModal();
+    };
+    window.addEventListener('keydown', activeKeyHandler);
+
+    if (onMount) onMount(card, closeModal);
   }
 
   function confirmDialog({ title, message, confirmLabel = 'Confirm', danger = false, onConfirm }) {

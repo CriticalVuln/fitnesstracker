@@ -15,6 +15,8 @@ window.Cadence.Views.Progress = (function () {
   let period = '30'; // '30' | 'all'
   let selectedExercise = '';
   let selectedMetric = '1rm'; // '1rm' | 'weight' | 'volume' | 'duration' | 'distance'
+  let selectedTimeExercise = '';
+  let selectedTimeMetric = 'avg'; // 'avg' | 'total' | 'per_rep'
   let prSplitFilter = 'all';
 
   function gatherExerciseCatalog(workouts) {
@@ -277,6 +279,112 @@ window.Cadence.Views.Progress = (function () {
 
     const weeklyBars = computeWeeklyBars(workouts);
 
+    // Build Set Duration (Time Under Tension) catalog & series
+    function getSetSeconds(exType, s) {
+      if (Number(s.setSec) > 0) return Number(s.setSec);
+      if (exType === 'timed' && Number(s.durationSec) > 0) return Number(s.durationSec);
+      return 0;
+    }
+
+    const timedCatalog = catalog
+      .map(c => {
+        const timedLogs = c.logs
+          .map(log => {
+            const validSets = (log.sets || [])
+              .map(s => ({ ...s, _sec: getSetSeconds(c.type, s) }))
+              .filter(s => s._sec > 0);
+            return validSets.length ? { date: log.date, sets: validSets } : null;
+          })
+          .filter(Boolean);
+        return timedLogs.length ? { ...c, timedLogs } : null;
+      })
+      .filter(Boolean);
+
+    if (!selectedTimeExercise || !timedCatalog.find(c => c.key === selectedTimeExercise)) {
+      selectedTimeExercise = timedCatalog.length ? timedCatalog[0].key : '';
+    }
+    const currentTimeEx = timedCatalog.find(c => c.key === selectedTimeExercise) || null;
+    const canShowPerRep = Boolean(
+      currentTimeEx &&
+      currentTimeEx.type === 'strength' &&
+      currentTimeEx.timedLogs.some(l => l.sets.some(s => (Number(s.reps) || 0) > 0))
+    );
+    if (!canShowPerRep && selectedTimeMetric === 'per_rep') {
+      selectedTimeMetric = 'avg';
+    }
+
+    let timePoints = [];
+    let timeMetricLabel = 'Avg / set';
+    let timeMetricUnit = 'sec';
+    let longestSingleSet = 0;
+    let latestAvgSec = null;
+    let avgRepPace = null;
+
+    if (currentTimeEx) {
+      let sumSecWithReps = 0;
+      let sumReps = 0;
+      timePoints = currentTimeEx.timedLogs.map(log => {
+        const secs = log.sets.map(s => s._sec);
+        const totalSec = secs.reduce((a, b) => a + b, 0);
+        const avgSec = U.round1(totalSec / secs.length);
+        const maxSec = Math.max(...secs);
+        if (maxSec > longestSingleSet) longestSingleSet = maxSec;
+        const setListStr = secs.map(v => U.formatSetTime(v)).join(', ');
+
+        if (canShowPerRep) {
+          for (const s of log.sets) {
+            const r = Number(s.reps) || 0;
+            if (r > 0) { sumSecWithReps += s._sec; sumReps += r; }
+          }
+        }
+
+        if (selectedTimeMetric === 'total') {
+          timeMetricLabel = 'Total time';
+          timeMetricUnit = 'sec';
+          return {
+            date: log.date,
+            value: Math.round(totalSec),
+            detail: `${secs.length} timed ${secs.length === 1 ? 'set' : 'sets'}: ${setListStr}`
+          };
+        }
+        if (selectedTimeMetric === 'per_rep' && canShowPerRep) {
+          timeMetricLabel = 'Sec / rep';
+          timeMetricUnit = 's/rep';
+          const logReps = log.sets.reduce((sum, s) => sum + (Number(s.reps) || 0), 0);
+          const logRepSec = log.sets.reduce((sum, s) => sum + ((Number(s.reps) || 0) > 0 ? s._sec : 0), 0);
+          const pace = logReps > 0 ? U.round1(logRepSec / logReps) : 0;
+          return {
+            date: log.date,
+            value: pace,
+            detail: `Avg ${Math.round(avgSec)}s/set · ${logReps} reps (${setListStr})`
+          };
+        }
+        timeMetricLabel = 'Avg / set';
+        timeMetricUnit = 'sec';
+        const topW = currentTimeEx.type === 'strength'
+          ? Math.max(0, ...log.sets.map(s => Number(s.weight) || 0))
+          : 0;
+        return {
+          date: log.date,
+          value: avgSec,
+          detail: `Sets: ${setListStr}${topW > 0 ? ` · ${U.fmtLift(topW)} ${unit}` : ''}`
+        };
+      });
+
+      const lastLog = currentTimeEx.timedLogs[currentTimeEx.timedLogs.length - 1];
+      if (lastLog) {
+        const lastSecs = lastLog.sets.map(s => s._sec);
+        latestAvgSec = Math.round(lastSecs.reduce((a, b) => a + b, 0) / lastSecs.length);
+      }
+      if (sumReps > 0) {
+        avgRepPace = U.round1(sumSecWithReps / sumReps);
+      }
+    }
+
+    const timeDelta = timePoints.length >= 2
+      ? U.round1(timePoints[timePoints.length - 1].value - timePoints[0].value)
+      : null;
+
     mount.innerHTML = `
       <div class="page-view stack-md">
         <header class="page-header">
@@ -441,6 +549,60 @@ window.Cadence.Views.Progress = (function () {
           <div id="exercise-chart-mount"></div>
         </section>
 
+        <!-- Set Duration / Tempo Trend Explorer -->
+        <section class="card" aria-label="Set duration trend">
+          <div class="card-header">
+            <div>
+              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                <h2 class="card-title">Set duration trend</h2>
+                ${currentTimeEx && timeDelta !== null ? `
+                  <span class="badge badge-neutral tabular">
+                    ${U.fmtSigned(timeDelta, timeMetricUnit, Number.isInteger(timeDelta) ? 0 : 1)} since first timed
+                  </span>
+                ` : ''}
+              </div>
+              <div style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:2px;">How long your sets take (recorded with the optional mini timer)</div>
+            </div>
+            ${timedCatalog.length ? `
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <select id="prog-time-ex-select" class="select" style="width:auto;min-width:210px;padding:7px 12px;" aria-label="Select exercise for set duration trend">
+                  ${U.SPLIT_ORDER.map(sp => {
+                    const group = timedCatalog.filter(c => c.split === sp);
+                    if (!group.length) return '';
+                    return `
+                      <optgroup label="${U.escapeHtml(U.SPLIT_META[sp].name)}">
+                        ${group.map(c => `<option value="${U.escapeHtml(c.key)}" ${c.key === selectedTimeExercise ? 'selected' : ''}>${U.escapeHtml(c.name)}</option>`).join('')}
+                      </optgroup>
+                    `;
+                  }).join('')}
+                </select>
+                <div class="segmented" role="group" aria-label="Set duration metric">
+                  <button type="button" class="${selectedTimeMetric === 'avg' ? 'is-active' : ''}" data-time-metric="avg">Avg / set</button>
+                  <button type="button" class="${selectedTimeMetric === 'total' ? 'is-active' : ''}" data-time-metric="total">Total time</button>
+                  ${canShowPerRep ? `<button type="button" class="${selectedTimeMetric === 'per_rep' ? 'is-active' : ''}" data-time-metric="per_rep">Sec / rep</button>` : ''}
+                </div>
+              </div>
+            ` : ''}
+          </div>
+          ${timedCatalog.length === 0 ? `
+            <div class="empty-state" style="padding:32px 18px;">
+              <div class="empty-state-icon">${Icons.clock}</div>
+              <div style="font-weight:600;color:var(--ink-primary);">No timed sets recorded yet</div>
+              <div style="font-size:var(--text-sm);max-width:390px;">Tap the small play button in the <strong>Time</strong> column on any set while logging a workout to track set duration and tempo over time.</div>
+            </div>
+          ` : `
+            <div id="set-time-chart-mount"></div>
+            <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border-hairline);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:var(--text-xs);color:var(--ink-secondary);">
+              <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;" class="tabular">
+                ${latestAvgSec !== null ? `<span>Latest avg: <strong style="color:var(--ink-primary);">${U.formatSetTime(latestAvgSec)}</strong>/set</span>` : ''}
+                ${longestSingleSet > 0 ? `<span>Longest set: <strong style="color:var(--ink-primary);">${U.formatSetTime(longestSingleSet)}</strong></span>` : ''}
+                ${avgRepPace !== null ? `<span>Overall pace: <strong style="color:var(--ink-primary);">${avgRepPace.toFixed(1)} s/rep</strong></span>` : ''}
+              </div>
+              <span style="color:var(--ink-muted);">Hover or tap chart for per-set times</span>
+            </div>
+          `}
+        </section>
+
         <!-- Personal Records -->
         <section class="card">
           <div class="card-header">
@@ -501,6 +663,15 @@ window.Cadence.Views.Progress = (function () {
       metricLabel
     });
 
+    const timeChartEl = mount.querySelector('#set-time-chart-mount');
+    if (timeChartEl && currentTimeEx) {
+      Charts.renderExerciseChart(timeChartEl, timePoints, {
+        color: U.SPLIT_META[currentTimeEx.split].color,
+        unitLabel: timeMetricUnit,
+        metricLabel: timeMetricLabel
+      });
+    }
+
     mount.querySelectorAll('[data-period]').forEach(btn => {
       btn.addEventListener('click', () => {
         period = btn.getAttribute('data-period');
@@ -519,6 +690,21 @@ window.Cadence.Views.Progress = (function () {
     mount.querySelectorAll('[data-metric]').forEach(btn => {
       btn.addEventListener('click', () => {
         selectedMetric = btn.getAttribute('data-metric');
+        render(mount);
+      });
+    });
+
+    const timeExSel = mount.querySelector('#prog-time-ex-select');
+    if (timeExSel) {
+      timeExSel.addEventListener('change', () => {
+        selectedTimeExercise = timeExSel.value;
+        render(mount);
+      });
+    }
+
+    mount.querySelectorAll('[data-time-metric]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        selectedTimeMetric = btn.getAttribute('data-time-metric');
         render(mount);
       });
     });

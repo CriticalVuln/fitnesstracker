@@ -91,6 +91,7 @@ window.Cadence.Views.Workouts = (function () {
       base.defaultSetList = sets.map(s => {
         const copy = { ...s };
         delete copy.done;
+        delete copy.setSec;
         return copy;
       });
     }
@@ -132,9 +133,107 @@ window.Cadence.Views.Workouts = (function () {
       date: U.todayKey(),
       timerElapsedSec: 0,
       timerStartedAt: null,
+      activeSetTimer: null,
       note: '',
       exercises
     };
+  }
+
+  function isSetTimerRunning(exIdx, sIdx, d = draft) {
+    return Boolean(
+      d && d.activeSetTimer && d.activeSetTimer.startedAt &&
+      d.activeSetTimer.exIdx === exIdx && d.activeSetTimer.sIdx === sIdx
+    );
+  }
+
+  function getActiveSetElapsedSec(d = draft) {
+    if (!d || !d.activeSetTimer || !d.activeSetTimer.startedAt) return 0;
+    return Math.max(0, Math.floor((Date.now() - Number(d.activeSetTimer.startedAt)) / 1000));
+  }
+
+  function commitActiveSetTimer(d = draft) {
+    if (!d || !d.activeSetTimer || !d.activeSetTimer.startedAt) return null;
+    const { exIdx, sIdx, startedAt } = d.activeSetTimer;
+    const elapsed = Math.max(1, Math.round((Date.now() - Number(startedAt)) / 1000));
+    d.activeSetTimer = null;
+    const ex = d.exercises && d.exercises[exIdx];
+    const setObj = ex && ex.sets && ex.sets[sIdx];
+    if (!setObj) return null;
+    setObj.setSec = elapsed;
+    if (ex.type === 'timed') {
+      setObj.durationSec = elapsed;
+    } else if (ex.type === 'cardio' && elapsed >= 60) {
+      setObj.durationMin = Math.max(1, Math.round(elapsed / 60));
+    }
+    return { exIdx, sIdx, sec: elapsed, type: ex.type };
+  }
+
+  function formatExerciseAvgSetTime(ex) {
+    const times = (ex.sets || [])
+      .map(s => Number(s.setSec) || 0)
+      .filter(v => v > 0);
+    if (!times.length) return '';
+    const avg = Math.round(times.reduce((a, b) => a + b, 0) / times.length);
+    return `Avg ${U.formatSetTime(avg)}/set`;
+  }
+
+  function openEditSetTimeModal(exIdx, sIdx, mount, app) {
+    const ex = draft && draft.exercises && draft.exercises[exIdx];
+    const setObj = ex && ex.sets && ex.sets[sIdx];
+    if (!setObj) return;
+    const curSec = Math.max(1, Math.round(Number(setObj.setSec) || 0));
+
+    UI.openModal({
+      title: `Set ${sIdx + 1} duration`,
+      maxWidth: 380,
+      bodyHtml: `
+        <form id="edit-set-time-form" class="stack-sm">
+          <div style="font-size:var(--text-xs);color:var(--ink-muted);">${U.escapeHtml(ex.name)}</div>
+          <div class="field">
+            <label class="field-label" for="est-sec">Duration (seconds)</label>
+            <div class="input-with-unit">
+              <input type="number" id="est-sec" min="1" max="3600" step="1" class="input tabular" value="${curSec}" required />
+              <span class="input-unit-tag">sec</span>
+            </div>
+          </div>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="btn btn-ghost btn-sm" data-est-clear style="margin-right:auto;color:var(--fig);">Clear</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-est-retime>${Icons.play} Re-time</button>
+        <button type="submit" form="edit-set-time-form" class="btn btn-primary btn-sm">Save</button>
+      `,
+      onMount(card, close) {
+        const inp = card.querySelector('#est-sec');
+        inp.focus();
+        inp.select();
+        card.querySelector('[data-est-clear]').addEventListener('click', () => {
+          delete setObj.setSec;
+          Store.saveDraft(draft);
+          close();
+          renderLogTab(mount, Store.getState(), app);
+        });
+        card.querySelector('[data-est-retime]').addEventListener('click', () => {
+          commitActiveSetTimer(draft);
+          delete setObj.setSec;
+          draft.activeSetTimer = { exIdx, sIdx, startedAt: Date.now() };
+          Store.saveDraft(draft);
+          app.syncSessionTimerUI();
+          close();
+          renderLogTab(mount, Store.getState(), app);
+        });
+        card.querySelector('#edit-set-time-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const val = Math.max(1, Math.round(Number(inp.value) || 0));
+          if (!Number.isFinite(val) || val < 1) return;
+          setObj.setSec = val;
+          if (ex.type === 'timed') setObj.durationSec = val;
+          Store.saveDraft(draft);
+          close();
+          renderLogTab(mount, Store.getState(), app);
+        });
+      }
+    });
   }
 
   function getDraftElapsedSec(d = draft) {
@@ -694,11 +793,24 @@ window.Cadence.Views.Workouts = (function () {
                       <span style="text-align:center;">Weight (${U.escapeHtml(unit)})</span>
                       <span style="text-align:center;">Reps</span>
                     `}
+                    <span style="text-align:center;">Time</span>
                     <span style="text-align:center;">Done</span>
                     <span></span>
                   </div>
 
-                  ${ex.sets.map((s, sIdx) => `
+                  ${ex.sets.map((s, sIdx) => {
+                    const runningHere = isSetTimerRunning(exIdx, sIdx);
+                    const savedSec = Number(s.setSec) || 0;
+                    const timerCls = runningHere ? 'is-running' : (savedSec > 0 ? 'is-recorded' : '');
+                    const timerLabel = runningHere
+                      ? `${Icons.stop}<span data-st-val>${U.formatDuration(getActiveSetElapsedSec())}</span>`
+                      : (savedSec > 0
+                          ? `<span data-st-val>${U.formatSetTime(savedSec)}</span>`
+                          : `${Icons.play}`);
+                    const timerTitle = runningHere
+                      ? 'Stop set timer & save'
+                      : (savedSec > 0 ? `Recorded ${U.formatSetTime(savedSec)} — click to adjust, re-time, or clear` : 'Optional: time this set');
+                    return `
                     <div class="set-row ${rowClass} ${s.done ? 'is-done' : ''}" data-set-row="${exIdx}:${sIdx}">
                       <span class="set-num tabular">${sIdx + 1}</span>
                       ${ex.type === 'cardio' ? `
@@ -712,12 +824,16 @@ window.Cadence.Views.Workouts = (function () {
                         <input type="number" step="0.5" min="0" class="set-input tabular" data-field="weight" data-pos="${exIdx}:${sIdx}" value="${s.weight !== '' && s.weight !== undefined ? U.fmtLift(s.weight) : ''}" placeholder="0 = BW" aria-label="Weight" />
                         <input type="number" step="1" min="0" class="set-input tabular" data-field="reps" data-pos="${exIdx}:${sIdx}" value="${s.reps ?? ''}" placeholder="10" aria-label="Reps" />
                       `}
+                      <button type="button" class="set-timer-btn tabular ${timerCls}" data-set-timer="${exIdx}:${sIdx}" title="${U.escapeHtml(timerTitle)}" aria-label="${U.escapeHtml(timerTitle)}">
+                        ${timerLabel}
+                      </button>
                       <button type="button" class="set-check ${s.done ? 'is-checked' : ''}" data-toggle-done="${exIdx}:${sIdx}" aria-label="Mark set ${sIdx + 1} complete" aria-pressed="${Boolean(s.done)}">
                         ${Icons.check}
                       </button>
-                      <button type="button" class="btn-icon" style="width:28px;height:28px;" data-del-set="${exIdx}:${sIdx}" aria-label="Remove set">${Icons.x}</button>
+                      <button type="button" class="btn-icon" style="width:26px;height:26px;" data-del-set="${exIdx}:${sIdx}" aria-label="Remove set">${Icons.x}</button>
                     </div>
-                  `).join('')}
+                  `;
+                  }).join('')}
                 </div>
 
                 <div class="exercise-card-foot">
@@ -729,7 +845,13 @@ window.Cadence.Views.Workouts = (function () {
                       </button>
                     ` : ''}
                   </div>
-                  ${ex.type === 'strength' ? `<span style="font-size:0.7rem;color:var(--ink-faint);">0 = bodyweight</span>` : '<span></span>'}
+                  <span style="font-size:0.7rem;color:var(--ink-faint);" class="tabular" data-ex-foot-note="${exIdx}">
+                    ${(() => {
+                      const avgStr = formatExerciseAvgSetTime(ex);
+                      if (ex.type === 'strength') return avgStr ? `${avgStr} · 0 = bodyweight` : '0 = bodyweight';
+                      return avgStr;
+                    })()}
+                  </span>
                 </div>
               </article>
             `;
@@ -913,13 +1035,97 @@ window.Cadence.Views.Workouts = (function () {
       });
     });
 
-    // Check / uncheck set in-place
+    function syncSetTimerButtonInPlace(exIdx, sIdx) {
+      const btn = container.querySelector(`[data-set-timer="${exIdx}:${sIdx}"]`);
+      const ex = draft.exercises[exIdx];
+      const s = ex && ex.sets[sIdx];
+      if (!btn || !s) return;
+      const runningHere = isSetTimerRunning(exIdx, sIdx);
+      const savedSec = Number(s.setSec) || 0;
+      btn.classList.toggle('is-running', runningHere);
+      btn.classList.toggle('is-recorded', !runningHere && savedSec > 0);
+      if (runningHere) {
+        btn.innerHTML = `${Icons.stop}<span data-st-val>${U.formatDuration(getActiveSetElapsedSec())}</span>`;
+        btn.title = 'Stop set timer & save';
+      } else if (savedSec > 0) {
+        btn.innerHTML = `<span data-st-val>${U.formatSetTime(savedSec)}</span>`;
+        btn.title = `Recorded ${U.formatSetTime(savedSec)} — click to adjust, re-time, or clear`;
+      } else {
+        btn.innerHTML = Icons.play;
+        btn.title = 'Optional: time this set';
+      }
+      btn.setAttribute('aria-label', btn.title);
+
+      const footEl = container.querySelector(`[data-ex-foot-note="${exIdx}"]`);
+      if (footEl) {
+        const avgStr = formatExerciseAvgSetTime(ex);
+        footEl.textContent = ex.type === 'strength'
+          ? (avgStr ? `${avgStr} · 0 = bodyweight` : '0 = bodyweight')
+          : avgStr;
+      }
+    }
+
+    // Optional mini per-set timer (1-tap start/stop, tap recorded chip to edit/re-time/clear)
+    container.querySelectorAll('[data-set-timer]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const [exIdx, sIdx] = btn.getAttribute('data-set-timer').split(':').map(Number);
+        const ex = draft.exercises[exIdx];
+        const setObj = ex && ex.sets[sIdx];
+        if (!setObj) return;
+
+        if (isSetTimerRunning(exIdx, sIdx)) {
+          const stopped = commitActiveSetTimer(draft);
+          Store.saveDraft(draft);
+          app.syncSessionTimerUI();
+          syncSetTimerButtonInPlace(exIdx, sIdx);
+          if (stopped && stopped.type === 'timed') {
+            const secInp = container.querySelector(`[data-field="durationSec"][data-pos="${exIdx}:${sIdx}"]`);
+            if (secInp) secInp.value = stopped.sec;
+          } else if (stopped && stopped.type === 'cardio' && stopped.sec >= 60) {
+            const minInp = container.querySelector(`[data-field="durationMin"][data-pos="${exIdx}:${sIdx}"]`);
+            if (minInp) minInp.value = setObj.durationMin;
+          }
+          updateSummaryAndPR(exIdx);
+          return;
+        }
+
+        if ((Number(setObj.setSec) || 0) > 0) {
+          openEditSetTimeModal(exIdx, sIdx, mount, app);
+          return;
+        }
+
+        // Stop any other running set timer first so indices & elapsed stay accurate
+        const prevStopped = commitActiveSetTimer(draft);
+        if (prevStopped) {
+          syncSetTimerButtonInPlace(prevStopped.exIdx, prevStopped.sIdx);
+          if (prevStopped.type === 'timed') {
+            const secInp = container.querySelector(`[data-field="durationSec"][data-pos="${prevStopped.exIdx}:${prevStopped.sIdx}"]`);
+            if (secInp) secInp.value = prevStopped.sec;
+          }
+        }
+        draft.activeSetTimer = { exIdx, sIdx, startedAt: Date.now() };
+        Store.saveDraft(draft);
+        app.syncSessionTimerUI();
+        syncSetTimerButtonInPlace(exIdx, sIdx);
+      });
+    });
+
+    // Check / uncheck set in-place (auto-stops that set's mini timer if running!)
     container.querySelectorAll('[data-toggle-done]').forEach(btn => {
       btn.addEventListener('click', () => {
         const [exIdx, sIdx] = btn.getAttribute('data-toggle-done').split(':').map(Number);
         const setObj = draft.exercises[exIdx].sets[sIdx];
+        if (!setObj.done && isSetTimerRunning(exIdx, sIdx)) {
+          const stopped = commitActiveSetTimer(draft);
+          syncSetTimerButtonInPlace(exIdx, sIdx);
+          if (stopped && stopped.type === 'timed') {
+            const secInp = container.querySelector(`[data-field="durationSec"][data-pos="${exIdx}:${sIdx}"]`);
+            if (secInp) secInp.value = stopped.sec;
+          }
+        }
         setObj.done = !setObj.done;
         Store.saveDraft(draft);
+        app.syncSessionTimerUI();
         btn.classList.toggle('is-checked', setObj.done);
         btn.setAttribute('aria-pressed', String(setObj.done));
         const row = container.querySelector(`[data-set-row="${exIdx}:${sIdx}"]`);
@@ -933,8 +1139,10 @@ window.Cadence.Views.Workouts = (function () {
       btn.addEventListener('click', () => {
         const i = Number(btn.getAttribute('data-move-ex-up'));
         if (i <= 0) return;
+        commitActiveSetTimer(draft);
         [draft.exercises[i - 1], draft.exercises[i]] = [draft.exercises[i], draft.exercises[i - 1]];
         Store.saveDraft(draft);
+        app.syncSessionTimerUI();
         renderLogTab(mount, Store.getState(), app);
       });
     });
@@ -943,8 +1151,10 @@ window.Cadence.Views.Workouts = (function () {
       btn.addEventListener('click', () => {
         const i = Number(btn.getAttribute('data-move-ex-down'));
         if (i >= draft.exercises.length - 1) return;
+        commitActiveSetTimer(draft);
         [draft.exercises[i], draft.exercises[i + 1]] = [draft.exercises[i + 1], draft.exercises[i]];
         Store.saveDraft(draft);
+        app.syncSessionTimerUI();
         renderLogTab(mount, Store.getState(), app);
       });
     });
@@ -1003,16 +1213,20 @@ window.Cadence.Views.Workouts = (function () {
             `,
             onMount(card, close) {
               card.querySelector('[data-rm-once]').addEventListener('click', () => {
+                commitActiveSetTimer(draft);
                 draft.exercises.splice(exIdx, 1);
                 Store.saveDraft(draft);
+                app.syncSessionTimerUI();
                 close();
                 renderLogTab(mount, Store.getState(), app);
                 UI.toast(`Removed ${ex.name} from this session`, 'trash');
               });
               card.querySelector('[data-rm-both]').addEventListener('click', () => {
+                commitActiveSetTimer(draft);
                 const target = ex.name.trim().toLowerCase();
                 draft.exercises.splice(exIdx, 1);
                 Store.saveDraft(draft);
+                app.syncSessionTimerUI();
                 close();
                 const nextTpl = (Store.getState().templates[draft.split] || []).filter(t => t.name.trim().toLowerCase() !== target);
                 Store.updateTemplate(draft.split, nextTpl);
@@ -1021,8 +1235,10 @@ window.Cadence.Views.Workouts = (function () {
             }
           });
         } else {
+          commitActiveSetTimer(draft);
           draft.exercises.splice(exIdx, 1);
           Store.saveDraft(draft);
+          app.syncSessionTimerUI();
           renderLogTab(mount, Store.getState(), app);
           UI.toast(`Removed ${ex.name}`, 'trash');
         }
@@ -1035,12 +1251,17 @@ window.Cadence.Views.Workouts = (function () {
         const exIdx = Number(btn.getAttribute('data-add-set'));
         const ex = draft.exercises[exIdx];
         const prev = ex.sets[ex.sets.length - 1];
+        const clonePrev = () => {
+          const copy = { ...prev, done: false };
+          delete copy.setSec;
+          return copy;
+        };
         if (ex.type === 'cardio') {
-          ex.sets.push(prev ? { ...prev, done: false } : { durationMin: 20, distance: '', note: '', done: false });
+          ex.sets.push(prev ? clonePrev() : { durationMin: 20, distance: '', note: '', done: false });
         } else if (ex.type === 'timed') {
-          ex.sets.push(prev ? { ...prev, done: false } : { durationSec: 60, note: '', done: false });
+          ex.sets.push(prev ? clonePrev() : { durationSec: 60, note: '', done: false });
         } else {
-          ex.sets.push(prev ? { ...prev, done: false } : { weight: 0, reps: 10, done: false });
+          ex.sets.push(prev ? clonePrev() : { weight: 0, reps: 10, done: false });
         }
         Store.saveDraft(draft);
         renderLogTab(mount, Store.getState(), app);
@@ -1052,8 +1273,14 @@ window.Cadence.Views.Workouts = (function () {
         const exIdx = Number(btn.getAttribute('data-match-set1'));
         const ex = draft.exercises[exIdx];
         if (!ex || ex.sets.length < 2) return;
-        const first = ex.sets[0];
-        ex.sets = ex.sets.map((s, idx) => idx === 0 ? s : { ...first, done: s.done });
+        const firstBase = { ...ex.sets[0] };
+        delete firstBase.done;
+        delete firstBase.setSec;
+        ex.sets = ex.sets.map((s, idx) => idx === 0 ? s : {
+          ...firstBase,
+          done: s.done,
+          ...(s.setSec ? { setSec: s.setSec } : {})
+        });
         Store.saveDraft(draft);
         renderLogTab(mount, Store.getState(), app);
         UI.toast(`Applied set 1 values across all ${ex.sets.length} sets`);
@@ -1062,6 +1289,7 @@ window.Cadence.Views.Workouts = (function () {
 
     container.querySelectorAll('[data-del-set]').forEach(btn => {
       btn.addEventListener('click', () => {
+        commitActiveSetTimer(draft);
         const [exIdx, sIdx] = btn.getAttribute('data-del-set').split(':').map(Number);
         if (draft.exercises[exIdx].sets.length <= 1) {
           draft.exercises.splice(exIdx, 1);
@@ -1069,6 +1297,7 @@ window.Cadence.Views.Workouts = (function () {
           draft.exercises[exIdx].sets.splice(sIdx, 1);
         }
         Store.saveDraft(draft);
+        app.syncSessionTimerUI();
         renderLogTab(mount, Store.getState(), app);
       });
     });
@@ -1082,7 +1311,11 @@ window.Cadence.Views.Workouts = (function () {
           const last = !chosen.isCustom ? U.getLastExerciseLog(curState.workouts, chosen.name) : null;
           let sets;
           if (last && last.exercise.sets.length && (last.exercise.type || 'strength') === chosen.type) {
-            sets = last.exercise.sets.map(s => ({ ...s, done: false }));
+            sets = last.exercise.sets.map(s => {
+              const copy = { ...s, done: false };
+              delete copy.setSec;
+              return copy;
+            });
           } else {
             sets = makeSetsFromTemplateItem(chosen);
           }
@@ -1130,6 +1363,7 @@ window.Cadence.Views.Workouts = (function () {
         return;
       }
       const saveExercises = (onlyChecked) => {
+        commitActiveSetTimer(draft);
         const cleaned = draft.exercises.map(ex => ({
           ...ex,
           sets: (onlyChecked ? ex.sets.filter(s => s.done) : ex.sets).map(s => ({ ...s, done: true }))
@@ -1530,7 +1764,7 @@ window.Cadence.Views.Workouts = (function () {
                           } else if (ex.type === 'timed') {
                             setsText = ex.sets.map(s => `${s.durationSec || 0}s${s.note ? ` (${s.note})` : ''}`).join(', ');
                           } else {
-                            setsText = ex.sets.map(s => `${Number(s.weight) > 0 ? `${U.fmtLift(s.weight)} ${unit}` : 'BW'} × ${s.reps || 0}`).join('  ·  ');
+                            setsText = ex.sets.map(s => `${Number(s.weight) > 0 ? `${U.fmtLift(s.weight)} ${unit}` : 'BW'} × ${s.reps || 0}${Number(s.setSec) > 0 ? ` (${U.formatSetTime(s.setSec)})` : ''}`).join('  ·  ');
                           }
                           return `
                             <div class="history-ex-item">
@@ -1615,7 +1849,11 @@ window.Cadence.Views.Workouts = (function () {
           note: '',
           exercises: wk.exercises.map(ex => ({
             ...ex,
-            sets: ex.sets.map(s => ({ ...s, done: false }))
+            sets: ex.sets.map(s => {
+              const copy = { ...s, done: false };
+              delete copy.setSec;
+              return copy;
+            })
           }))
         };
         Store.saveDraft(draft);
@@ -2115,11 +2353,23 @@ window.Cadence.Views.Workouts = (function () {
     }
   }
 
+  function updateActiveSetTimerDisplay(activeSet) {
+    if (!activeSet || !activeSet.startedAt) return;
+    const btn = document.querySelector(`[data-set-timer="${activeSet.exIdx}:${activeSet.sIdx}"]`);
+    if (!btn) return;
+    const valEl = btn.querySelector('[data-st-val]');
+    if (valEl) {
+      const sec = Math.max(0, Math.floor((Date.now() - Number(activeSet.startedAt)) / 1000));
+      valEl.textContent = U.formatDuration(sec);
+    }
+  }
+
   return {
     render,
     syncDraftAfterUnitChange,
     updateTimerDisplay,
     updateSessionTimerDisplay,
+    updateActiveSetTimerDisplay,
     openQuickActivityModal
   };
 })();

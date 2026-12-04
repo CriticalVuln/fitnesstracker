@@ -197,17 +197,17 @@ window.Cadence.Seed = (function () {
           {
             name: 'Barbell Bench Press', muscle: 'Chest', type: 'strength',
             sets: [
-              { weight: benchW, reps: 8, done: true },
-              { weight: benchW, reps: 8, done: true },
-              { weight: benchW, reps: c === 3 ? 7 : 8, done: true }
+              { weight: benchW, reps: 8, setSec: 26 + c * 2, done: true },
+              { weight: benchW, reps: 8, setSec: 29 + c * 2, done: true },
+              { weight: benchW, reps: c === 3 ? 7 : 8, setSec: 32 + c * 2, done: true }
             ]
           },
           {
             name: 'Incline Dumbbell Press', muscle: 'Upper Chest', type: 'strength',
             sets: [
-              { weight: incW, reps: 10, done: true },
-              { weight: incW, reps: 9 + (c % 2), done: true },
-              { weight: incW, reps: 9, done: true }
+              { weight: incW, reps: 10, setSec: 33 + c * 2, done: true },
+              { weight: incW, reps: 9 + (c % 2), setSec: 36 + c, done: true },
+              { weight: incW, reps: 9, setSec: 38 + c, done: true }
             ]
           },
           {
@@ -243,17 +243,17 @@ window.Cadence.Seed = (function () {
           {
             name: 'Lat Pulldown', muscle: 'Lats', type: 'strength',
             sets: [
-              { weight: latW, reps: 10, done: true },
-              { weight: latW, reps: 10, done: true },
-              { weight: latW, reps: 9, done: true }
+              { weight: latW, reps: 10, setSec: 34 + c * 2, done: true },
+              { weight: latW, reps: 10, setSec: 37 + c * 2, done: true },
+              { weight: latW, reps: 9, setSec: 39 + c, done: true }
             ]
           },
           {
             name: 'Chest-Supported Row', muscle: 'Mid Back', type: 'strength',
             sets: [
-              { weight: rowW, reps: 10, done: true },
-              { weight: rowW, reps: 10, done: true },
-              { weight: rowW, reps: 10, done: true }
+              { weight: rowW, reps: 10, setSec: 31 + c * 2, done: true },
+              { weight: rowW, reps: 10, setSec: 34 + c, done: true },
+              { weight: rowW, reps: 10, setSec: 36 + c * 2, done: true }
             ]
           },
           {
@@ -289,17 +289,17 @@ window.Cadence.Seed = (function () {
           {
             name: 'Barbell Back Squat', muscle: 'Quads & Glutes', type: 'strength',
             sets: [
-              { weight: sqW, reps: 6, done: true },
-              { weight: sqW, reps: 6, done: true },
-              { weight: sqW, reps: 6, done: true }
+              { weight: sqW, reps: 6, setSec: 27 + c * 2, done: true },
+              { weight: sqW, reps: 6, setSec: 30 + c * 2, done: true },
+              { weight: sqW, reps: 6, setSec: 33 + c * 2, done: true }
             ]
           },
           {
             name: 'Romanian Deadlift', muscle: 'Hamstrings & Glutes', type: 'strength',
             sets: [
-              { weight: rdlW, reps: 8, done: true },
-              { weight: rdlW, reps: 8, done: true },
-              { weight: rdlW, reps: 8, done: true }
+              { weight: rdlW, reps: 8, setSec: 34 + c * 2, done: true },
+              { weight: rdlW, reps: 8, setSec: 37 + c, done: true },
+              { weight: rdlW, reps: 8, setSec: 39 + c * 2, done: true }
             ]
           },
           {
@@ -334,9 +334,9 @@ window.Cadence.Seed = (function () {
         {
           name: 'Weighted Cable Crunch', muscle: 'Abs', type: 'strength',
           sets: [
-            { weight: 55 + c * 5, reps: 15, done: true },
-            { weight: 55 + c * 5, reps: 15, done: true },
-            { weight: 55 + c * 5, reps: 14, done: true }
+            { weight: 55 + c * 5, reps: 15, setSec: 40 + c * 2, done: true },
+            { weight: 55 + c * 5, reps: 15, setSec: 42 + c * 2, done: true },
+            { weight: 55 + c * 5, reps: 14, setSec: 44 + c, done: true }
           ]
         },
         {

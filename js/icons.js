@@ -108,5 +108,13 @@ window.Cadence.Icons = {
     <path d="M12.5 8.5l-2 4.5 3 2.5 1 5" />
     <path d="M10.5 13l-2.5 4.5-1.5 2.5" />
     <path d="M9 11l3.5-2.5 2.8 2 2.2.8" />
+  </svg>`,
+
+  play: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M7.5 5.6c0-1.1 1.2-1.8 2.1-1.2l9.8 6.4c.8.5.8 1.9 0 2.4l-9.8 6.4c-.9.6-2.1-.1-2.1-1.2V5.6z" />
+  </svg>`,
+
+  stop: `<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <rect x="5" y="5" width="14" height="14" rx="3" />
   </svg>`
 };

@@ -254,8 +254,14 @@ window.Cadence.Views.Progress = (function () {
     const currentEx = catalog.find(c => c.key === selectedExercise) || null;
 
     if (currentEx) {
-      if (currentEx.type === 'cardio' && !['duration', 'distance'].includes(selectedMetric)) {
-        selectedMetric = 'duration';
+      if (currentEx.type === 'cardio') {
+        const hasAnyMin = currentEx.logs.some(l => (l.sets || []).some(s => s.done !== false && (Number(s.durationMin) || 0) > 0));
+        const hasAnyDist = currentEx.logs.some(l => (l.sets || []).some(s => s.done !== false && (Number(s.distance) || 0) > 0));
+        if (!['duration', 'distance'].includes(selectedMetric)) {
+          selectedMetric = !hasAnyMin && hasAnyDist ? 'distance' : 'duration';
+        } else if (selectedMetric === 'duration' && !hasAnyMin && hasAnyDist) {
+          selectedMetric = 'distance';
+        }
       } else if (currentEx.type === 'timed') {
         selectedMetric = 'duration';
       } else if (currentEx.type === 'strength' && !['1rm', 'weight', 'volume'].includes(selectedMetric)) {
@@ -276,7 +282,11 @@ window.Cadence.Views.Progress = (function () {
             metricLabel = 'Distance';
             metricUnit = dUnit;
             const d = doneSets.reduce((s, x) => s + (Number(x.distance) || 0), 0);
-            return { date: log.date, value: U.round1(d), detail: doneSets[0] ? `${doneSets[0].durationMin || 0} min` : '' };
+            const first = doneSets[0];
+            const dNote = first
+              ? [Number(first.durationMin) > 0 ? `${first.durationMin} min` : '', first.note || ''].filter(Boolean).join(' · ')
+              : '';
+            return { date: log.date, value: U.round1(d), detail: dNote };
           }
           metricLabel = 'Duration';
           metricUnit = 'min';

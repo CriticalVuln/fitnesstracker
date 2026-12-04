@@ -535,21 +535,25 @@ window.Cadence.Views.Workouts = (function () {
                 <div class="grid-3">
                   <div class="field">
                     <label class="field-label" for="ce-min">Minutes (opt.)</label>
-                    <input type="number" id="ce-min" min="0" max="300" class="input tabular" value="" placeholder="Optional" />
+                    <input type="number" id="ce-min" min="0" max="300" autocomplete="off" class="input tabular" value="" placeholder="Optional" />
                   </div>
                   <div class="field">
                     <label class="field-label" for="ce-dist">Distance (${U.escapeHtml(dUnit)})</label>
-                    <input type="number" id="ce-dist" step="0.1" min="0" class="input tabular" value="" placeholder="Optional" />
+                    <input type="number" id="ce-dist" step="0.1" min="0" autocomplete="off" class="input tabular" value="" placeholder="Optional" />
                   </div>
                   <div class="field">
                     <label class="field-label" for="ce-cnote">Pace / incline</label>
-                    <input type="text" id="ce-cnote" maxlength="50" class="input" placeholder="e.g. 2.8 mph" />
+                    <input type="text" id="ce-cnote" maxlength="50" autocomplete="off" class="input" placeholder="e.g. 2.8 mph" />
                   </div>
                 </div>
                 <span class="field-hint">All cardio fields are optional — leave Minutes blank if you just aim for a distance or pace.</span>
               </div>
 
-              <div style="display:flex;justify-content:flex-end;margin-top:4px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:4px;">
+                <label style="display:inline-flex;align-items:center;gap:7px;font-size:var(--text-xs);color:var(--ink-secondary);cursor:pointer;">
+                  <input type="checkbox" id="ce-at-top" style="accent-color:var(--accent);width:15px;height:15px;" />
+                  Add at top (before working sets)
+                </label>
                 <button type="submit" class="btn btn-primary btn-sm">${Icons.plus} Add custom exercise</button>
               </div>
             </form>
@@ -654,9 +658,10 @@ window.Cadence.Views.Workouts = (function () {
             defaultWeight: Math.max(0, Number(card.querySelector('#ce-weight').value) || 0),
             defaultReps: Math.max(1, Number(card.querySelector('#ce-reps').value) || 10),
             defaultSec: Math.max(5, Number(card.querySelector('#ce-sec').value) || 60),
-            defaultMin: parsedMin !== '' && parsedMin > 0 ? parsedMin : '',
-            defaultDist: parsedDist !== '' && parsedDist > 0 ? parsedDist : '',
-            defaultNote: card.querySelector('#ce-cnote').value.trim(),
+            defaultMin: type === 'cardio' && parsedMin !== '' && parsedMin > 0 ? parsedMin : '',
+            defaultDist: type === 'cardio' && parsedDist !== '' && parsedDist > 0 ? parsedDist : '',
+            defaultNote: type === 'cardio' ? card.querySelector('#ce-cnote').value.trim() : '',
+            addAtTop: Boolean(card.querySelector('#ce-at-top') && card.querySelector('#ce-at-top').checked),
             saveToTemplate: shouldSaveTpl(),
             isCustom: true
           };
@@ -1390,8 +1395,12 @@ window.Cadence.Views.Workouts = (function () {
                 Store.saveDraft(draft);
                 app.syncSessionTimerUI();
                 close();
-                const nextTpl = (Store.getState().templates[draft.split] || []).filter(t => t.name.trim().toLowerCase() !== target);
-                Store.updateTemplate(draft.split, nextTpl);
+                const curTpl = [...(Store.getState().templates[draft.split] || [])];
+                const rmIdx = curTpl[exIdx] && curTpl[exIdx].name.trim().toLowerCase() === target
+                  ? exIdx
+                  : curTpl.findIndex(t => t.name.trim().toLowerCase() === target);
+                if (rmIdx >= 0) curTpl.splice(rmIdx, 1);
+                Store.updateTemplate(draft.split, curTpl);
                 UI.toast(`Removed ${ex.name} from ${splitMeta.name} routine`, 'trash');
               });
             }
@@ -1482,17 +1491,17 @@ window.Cadence.Views.Workouts = (function () {
             sets = makeSetsFromTemplateItem(chosen);
           }
           const newEx = { name: chosen.name, muscle: chosen.muscle, type: chosen.type, sets };
-          draft.exercises.push(newEx);
+          if (chosen.addAtTop) draft.exercises.unshift(newEx);
+          else draft.exercises.push(newEx);
           Store.saveDraft(draft);
 
           if (chosen.saveToTemplate && !isEditingPast) {
             const curTpl = curState.templates[draft.split] || [];
-            const exists = curTpl.some(t => t.name.trim().toLowerCase() === chosen.name.trim().toLowerCase());
-            if (!exists) {
-              Store.updateTemplate(draft.split, [...curTpl, templateItemFromDraftExercise(newEx)]);
-              UI.toast(`Added ${chosen.name} & saved to ${splitMeta.name} routine`);
-              return;
-            }
+            const tplEntry = templateItemFromDraftExercise(newEx);
+            const nextTpl = chosen.addAtTop ? [tplEntry, ...curTpl] : [...curTpl, tplEntry];
+            Store.updateTemplate(draft.split, nextTpl);
+            UI.toast(`Added ${chosen.name} & saved to ${splitMeta.name} routine`);
+            return;
           }
           renderLogTab(mount, Store.getState(), app);
           UI.toast(`Added ${chosen.name}`);
@@ -1899,6 +1908,8 @@ window.Cadence.Views.Workouts = (function () {
           split: templateSplit,
           showTemplateSync: false,
           onSave({ name, muscle, type }) {
+            const prevType = ex.type || 'strength';
+            const typeChanged = type !== prevType;
             const updated = {
               ...ex,
               name,
@@ -1908,10 +1919,16 @@ window.Cadence.Views.Workouts = (function () {
               defaultWeight: ex.defaultWeight ?? 0,
               defaultReps: ex.defaultReps ?? 10,
               defaultSec: ex.defaultSec ?? 60,
-              defaultMin: ex.defaultMin !== undefined && ex.defaultMin !== null && ex.defaultMin !== '' && Number(ex.defaultMin) > 0 ? Number(ex.defaultMin) : '',
+              defaultMin: type === 'cardio'
+                ? (!typeChanged && ex.defaultMin !== undefined && ex.defaultMin !== null && ex.defaultMin !== '' && Number(ex.defaultMin) > 0 ? Number(ex.defaultMin) : '')
+                : '',
+              defaultDist: type === 'cardio'
+                ? (!typeChanged && ex.defaultDist !== undefined && ex.defaultDist !== null && ex.defaultDist !== '' && Number(ex.defaultDist) > 0 ? Number(ex.defaultDist) : '')
+                : '',
+              defaultNote: typeChanged ? '' : (ex.defaultNote || ''),
               updatedAt: Date.now()
             };
-            if (type !== (ex.type || 'strength')) delete updated.defaultSetList;
+            if (typeChanged) delete updated.defaultSetList;
             cur[i] = updated;
             Store.updateTemplate(templateSplit, cur);
             refreshDraftIfUnstartedFor(templateSplit);
@@ -1940,7 +1957,7 @@ window.Cadence.Views.Workouts = (function () {
         allowSaveToTemplate: false,
         onAdd(chosen) {
           const cur = Store.getState().templates[templateSplit] || [];
-          const next = [...cur, {
+          const newItem = {
             name: chosen.name,
             muscle: chosen.muscle,
             type: chosen.type,
@@ -1948,14 +1965,15 @@ window.Cadence.Views.Workouts = (function () {
             defaultWeight: chosen.defaultWeight,
             defaultReps: chosen.defaultReps,
             defaultSec: chosen.defaultSec,
-            defaultMin: chosen.defaultMin,
-            defaultDist: chosen.defaultDist,
-            defaultNote: chosen.defaultNote,
+            defaultMin: chosen.type === 'cardio' ? (chosen.defaultMin ?? '') : '',
+            defaultDist: chosen.type === 'cardio' ? (chosen.defaultDist ?? '') : '',
+            defaultNote: chosen.type === 'cardio' ? (chosen.defaultNote || '') : '',
             updatedAt: Date.now()
-          }];
+          };
+          const next = chosen.addAtTop ? [newItem, ...cur] : [...cur, newItem];
           Store.updateTemplate(templateSplit, next);
           refreshDraftIfUnstartedFor(templateSplit);
-          UI.toast(`Added ${chosen.name} to ${meta.name} routine`);
+          UI.toast(`Added ${chosen.name} to ${chosen.addAtTop ? 'start of ' : ''}${meta.name} routine`);
         }
       });
     });

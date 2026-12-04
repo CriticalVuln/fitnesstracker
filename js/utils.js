@@ -51,6 +51,15 @@ window.Cadence.Utils = (function () {
 
   const SPLIT_ORDER = ['push', 'pull', 'legs', 'core'];
 
+  const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+  const WEEKDAY_SHORT = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
+  const WEEKDAY_LONG = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday', sun: 'Sunday' };
+
+  function weekdayKeyOf(dateKey) {
+    const dow = parseDateKey(dateKey || todayKey()).getDay(); // 0=Sun..6=Sat
+    return dow === 0 ? 'sun' : WEEKDAY_KEYS[dow - 1];
+  }
+
   function escapeHtml(str) {
     if (str === null || str === undefined) return '';
     return String(str)
@@ -552,21 +561,36 @@ window.Cadence.Utils = (function () {
     return SPLIT_ORDER[(idx + 1) % SPLIT_ORDER.length];
   }
 
+  function getScheduledSplitForDate(schedule, workouts, dateKey) {
+    const dk = dateKey || todayKey();
+    const dayKey = weekdayKeyOf(dk);
+    const dayName = WEEKDAY_LONG[dayKey];
+    if (schedule && schedule.mode === 'weekly' && schedule.days) {
+      const assigned = schedule.days[dayKey] || 'rest';
+      const valid = assigned === 'rest' || SPLIT_ORDER.includes(assigned) ? assigned : 'rest';
+      return { mode: 'weekly', dayKey, dayName, split: valid, isRest: valid === 'rest' };
+    }
+    return { mode: 'rotation', dayKey, dayName, split: getNextSplit(workouts), isRest: false };
+  }
+
   function summarizeWorkout(session) {
     let totalSets = 0;
+    let plannedSets = 0;
     let totalVolume = 0;
     let totalCardioMin = 0;
     let totalTimedSec = 0;
     let totalReps = 0;
     for (const ex of session.exercises || []) {
       const sets = ex.sets || [];
-      totalSets += sets.length;
+      plannedSets += sets.length;
+      const doneSets = sets.filter(s => s.done !== false);
+      totalSets += doneSets.length;
       if (ex.type === 'cardio') {
-        for (const s of sets) totalCardioMin += Number(s.durationMin) || 0;
+        for (const s of doneSets) totalCardioMin += Number(s.durationMin) || 0;
       } else if (ex.type === 'timed') {
-        for (const s of sets) totalTimedSec += Number(s.durationSec) || 0;
+        for (const s of doneSets) totalTimedSec += Number(s.durationSec) || 0;
       } else {
-        for (const s of sets) {
+        for (const s of doneSets) {
           const w = Number(s.weight) || 0;
           const r = Number(s.reps) || 0;
           totalReps += r;
@@ -576,6 +600,8 @@ window.Cadence.Utils = (function () {
     }
     return {
       totalSets,
+      plannedSets,
+      skippedSets: Math.max(0, plannedSets - totalSets),
       totalVolume: Math.round(totalVolume),
       totalCardioMin: round1(totalCardioMin),
       totalTimedSec: Math.round(totalTimedSec),
@@ -601,6 +627,7 @@ window.Cadence.Utils = (function () {
       for (const ex of s.exercises || []) {
         if (ex.name.trim().toLowerCase() !== target) continue;
         for (const set of ex.sets || []) {
+          if (set.done === false) continue;
           if (type === 'cardio') {
             best = Math.max(best, Number(set.durationMin) || 0);
           } else if (type === 'timed') {
@@ -676,6 +703,10 @@ window.Cadence.Utils = (function () {
   return {
     SPLIT_META,
     SPLIT_ORDER,
+    WEEKDAY_KEYS,
+    WEEKDAY_SHORT,
+    WEEKDAY_LONG,
+    weekdayKeyOf,
     escapeHtml,
     uid,
     toDateKey,
@@ -711,6 +742,7 @@ window.Cadence.Utils = (function () {
     evaluatePaceBand,
     estimate1RM,
     getNextSplit,
+    getScheduledSplitForDate,
     summarizeWorkout,
     getLastExerciseLog,
     getExerciseBestScore,

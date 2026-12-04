@@ -14,7 +14,7 @@ window.Cadence.Views.Workouts = (function () {
   const Seed = window.Cadence.Seed;
   const UI = window.Cadence.UI;
 
-  let activeTab = 'log'; // 'log' | 'walks' | 'routines' | 'history'
+  let activeTab = 'routines'; // 'routines' | 'walks' | 'history'
   let historyFilter = 'all';
   let walksFilter = 'all'; // 'all' | 'walk' | 'run'
   let quickActType = 'walk';
@@ -275,8 +275,13 @@ window.Cadence.Views.Workouts = (function () {
       draft = buildDraftFromSplit(targetSplit || U.getNextSplit(state.workouts));
       Store.saveDraft(draft);
     } else if (targetSplit && draft.split !== targetSplit && !draft.editingId) {
-      const anyChecked = draft.exercises.some(ex => ex.sets.some(s => s.done));
-      if (!anyChecked) {
+      const hasWork = Boolean(
+        draft.timerStartedAt ||
+        (draft.timerElapsedSec || 0) > 0 ||
+        (draft.activeSetTimer && draft.activeSetTimer.startedAt) ||
+        (draft.exercises || []).some(ex => (ex.sets || []).some(s => s.done || Number(s.setSec) > 0))
+      );
+      if (!hasWork) {
         draft = buildDraftFromSplit(targetSplit);
         Store.saveDraft(draft);
       }
@@ -298,25 +303,31 @@ window.Cadence.Views.Workouts = (function () {
     if (!last || !last.exercise) return 'First time logging this exercise';
     const dUnit = U.distUnit(unit);
     const sets = last.exercise.sets || [];
+    const doneSets = sets.filter(s => s.done !== false);
+    const skippedCount = sets.length - doneSets.length;
     const when = U.formatDateShort(last.date);
+    if (sets.length > 0 && doneSets.length === 0) {
+      return `Last (${when}): all ${sets.length} ${sets.length === 1 ? 'set' : 'sets'} skipped`;
+    }
+    const skipNote = skippedCount > 0 ? ` · ${skippedCount} skipped` : '';
     if (type === 'cardio') {
-      const first = sets[0];
+      const first = doneSets[0];
       if (!first) return `Last (${when})`;
       const bits = [`${first.durationMin || 0} min`];
       if (first.distance) bits.push(`${U.round1(Number(first.distance))} ${dUnit}`);
       if (first.note) bits.push(first.note);
-      return `Last (${when}): ${bits.join(' · ')}`;
+      return `Last (${when}): ${bits.join(' · ')}${skipNote}`;
     }
     if (type === 'timed') {
-      return `Last (${when}): ${sets.map(s => `${s.durationSec || 0}s`).join(', ')}`;
+      return `Last (${when}): ${doneSets.map(s => `${s.durationSec || 0}s`).join(', ')}${skipNote}`;
     }
-    const allSameWeight = sets.length > 0 && sets.every(s => U.fmtLift(s.weight) === U.fmtLift(sets[0].weight));
+    const allSameWeight = doneSets.length > 0 && doneSets.every(s => U.fmtLift(s.weight) === U.fmtLift(doneSets[0].weight));
     if (allSameWeight) {
-      const w = Number(sets[0].weight) || 0;
+      const w = Number(doneSets[0].weight) || 0;
       const wLbl = w > 0 ? `${U.fmtLift(w)} ${unit} × ` : 'BW × ';
-      return `Last (${when}): ${wLbl}${sets.map(s => s.reps || 0).join(', ')}`;
+      return `Last (${when}): ${wLbl}${doneSets.map(s => s.reps || 0).join(', ')}${skipNote}`;
     }
-    return `Last (${when}): ${sets.map(s => `${Number(s.weight) > 0 ? U.fmtLift(s.weight) : 'BW'}×${s.reps || 0}`).join(', ')}`;
+    return `Last (${when}): ${doneSets.map(s => `${Number(s.weight) > 0 ? U.fmtLift(s.weight) : 'BW'}×${s.reps || 0}`).join(', ')}${skipNote}`;
   }
 
   function isExercisePR(ex, workouts, excludeId) {
@@ -345,12 +356,14 @@ window.Cadence.Views.Workouts = (function () {
     for (const ex of draft.exercises) {
       for (const s of ex.sets) {
         totalSets++;
-        if (s.done) doneSets++;
-        if (ex.type === 'cardio') cardioMin += Number(s.durationMin) || 0;
-        else if (ex.type === 'strength') volume += (Number(s.weight) || 0) * (Number(s.reps) || 0);
+        if (s.done) {
+          doneSets++;
+          if (ex.type === 'cardio') cardioMin += Number(s.durationMin) || 0;
+          else if (ex.type === 'strength') volume += (Number(s.weight) || 0) * (Number(s.reps) || 0);
+        }
       }
     }
-    return { totalSets, doneSets, volume: Math.round(volume), cardioMin: U.round1(cardioMin) };
+    return { totalSets, doneSets, skippedSets: Math.max(0, totalSets - doneSets), volume: Math.round(volume), cardioMin: U.round1(cardioMin) };
   }
 
   /* ---- Add Exercise Modal (supports all 4 libraries + custom w/ sets, weight & reps) ---- */
@@ -906,11 +919,11 @@ window.Cadence.Views.Workouts = (function () {
 
     // Cancel edit of past session
     const cancelEdit = () => {
-      draft = buildDraftFromSplit(U.getNextSplit(Store.getState().workouts));
+      draft = null;
       Store.saveDraft(null);
       app.syncSessionTimerUI();
       activeTab = 'history';
-      render(mount, app);
+      window.location.hash = '#/workouts?tab=history';
     };
     const cancelTop = container.querySelector('#btn-cancel-edit');
     const cancelFoot = container.querySelector('#btn-cancel-edit-foot');
@@ -1362,11 +1375,15 @@ window.Cadence.Views.Workouts = (function () {
         UI.toast('Add at least one exercise before saving.', 'x');
         return;
       }
-      const saveExercises = (onlyChecked) => {
+      const saveExercises = (mode) => {
+        // mode: 'as_logged' preserves done:true/false per set; 'all_done' marks every set done:true
         commitActiveSetTimer(draft);
         const cleaned = draft.exercises.map(ex => ({
           ...ex,
-          sets: (onlyChecked ? ex.sets.filter(s => s.done) : ex.sets).map(s => ({ ...s, done: true }))
+          sets: ex.sets.map(s => ({
+            ...s,
+            done: mode === 'all_done' ? true : Boolean(s.done)
+          }))
         })).filter(ex => ex.sets.length > 0);
 
         if (!cleaned.length) {
@@ -1378,6 +1395,8 @@ window.Cadence.Views.Workouts = (function () {
         const recordId = draft.editingId || U.uid('wk');
         const elapsedSec = getDraftElapsedSec(draft);
         const recordedMin = elapsedSec > 0 ? Math.max(1, Math.round(elapsedSec / 60)) : 0;
+        const doneCount = cleaned.reduce((sum, ex) => sum + ex.sets.filter(s => s.done).length, 0);
+        const plannedCount = cleaned.reduce((sum, ex) => sum + ex.sets.length, 0);
         const payload = {
           id: recordId,
           date: draft.date,
@@ -1392,38 +1411,54 @@ window.Cadence.Views.Workouts = (function () {
         Store.saveDraft(null);
         app.syncSessionTimerUI();
         expandedSessionIds.add(recordId);
-        activeTab = 'history';
-        if (window.location.hash.includes('?')) {
-          history.replaceState(null, '', '#/workouts');
-        }
-        Store.addWorkout(payload);
         if (wasEditing) {
-          UI.toast(`Updated ${U.SPLIT_META[savedSplit].name} session`);
+          activeTab = 'history';
+          history.replaceState(null, '', '#/workouts?tab=history');
+          Store.addWorkout(payload);
+          UI.toast(`Updated ${U.SPLIT_META[savedSplit].name} (${doneCount}/${plannedCount} sets done)`);
         } else {
-          const nextSp = U.getNextSplit(Store.getState().workouts);
-          UI.toast(`${U.SPLIT_META[savedSplit].name} session saved! Up next: ${U.SPLIT_META[nextSp].name}`);
+          history.replaceState(null, '', '#/today');
+          Store.addWorkout(payload);
+          UI.toast(doneCount < plannedCount
+            ? `${U.SPLIT_META[savedSplit].name} saved (${doneCount}/${plannedCount} sets done)`
+            : `${U.SPLIT_META[savedSplit].name} session saved!`);
         }
       };
 
       const totalSets = draft.exercises.reduce((s, ex) => s + ex.sets.length, 0);
       const doneSets = draft.exercises.reduce((s, ex) => s + ex.sets.filter(x => x.done).length, 0);
+      const skippedSets = totalSets - doneSets;
 
-      if (!isEditingPast && doneSets > 0 && doneSets < totalSets) {
+      if (isEditingPast) {
+        saveExercises('as_logged');
+      } else if (doneSets === totalSets) {
+        saveExercises('all_done');
+      } else if (doneSets === 0) {
         UI.openModal({
-          title: 'Save workout session',
-          bodyHtml: `<p style="font-size:var(--text-sm);color:var(--ink-secondary);line-height:1.6;">You checked <strong>${doneSets} of ${totalSets}</strong> sets. Would you like to save only your checked sets, or mark all sets complete and save them?</p>`,
+          title: 'No sets checked off yet',
+          bodyHtml: `<p style="font-size:var(--text-sm);color:var(--ink-secondary);line-height:1.6;">Check off the sets you completed so skipped sets are tracked accurately, or mark all <strong>${totalSets} sets</strong> done and save.</p>`,
           footerHtml: `
             <button type="button" class="btn btn-secondary" data-modal-close>Keep editing</button>
-            <button type="button" class="btn btn-secondary" data-save-checked>Checked only (${doneSets})</button>
-            <button type="button" class="btn btn-primary" data-save-all>Save all (${totalSets})</button>
+            <button type="button" class="btn btn-primary" data-save-all>Mark all done (${totalSets})</button>
           `,
           onMount(card, close) {
-            card.querySelector('[data-save-checked]').addEventListener('click', () => { close(); saveExercises(true); });
-            card.querySelector('[data-save-all]').addEventListener('click', () => { close(); saveExercises(false); });
+            card.querySelector('[data-save-all]').addEventListener('click', () => { close(); saveExercises('all_done'); });
           }
         });
       } else {
-        saveExercises(false);
+        UI.openModal({
+          title: 'Finish & save workout',
+          bodyHtml: `<p style="font-size:var(--text-sm);color:var(--ink-secondary);line-height:1.6;">You completed <strong>${doneSets} of ${totalSets}</strong> sets (<strong>${skippedSets}</strong> unchecked). Saving as logged keeps unchecked sets marked as skipped in History without counting them toward volume or PRs.</p>`,
+          footerHtml: `
+            <button type="button" class="btn btn-secondary" data-modal-close>Keep editing</button>
+            <button type="button" class="btn btn-secondary" data-save-all>Mark all done (${totalSets})</button>
+            <button type="button" class="btn btn-primary" data-save-logged>Save as logged (${doneSets}/${totalSets})</button>
+          `,
+          onMount(card, close) {
+            card.querySelector('[data-save-logged]').addEventListener('click', () => { close(); saveExercises('as_logged'); });
+            card.querySelector('[data-save-all]').addEventListener('click', () => { close(); saveExercises('all_done'); });
+          }
+        });
       }
     });
   }
@@ -1437,9 +1472,58 @@ window.Cadence.Views.Workouts = (function () {
     const dayNum = dayNumberOf(templateSplit);
     const totalSets = list.reduce((s, ex) => s + (Number(ex.defaultSets) || (ex.type === 'cardio' ? 1 : 3)), 0);
 
+    const schedule = state.schedule || Seed.getDefaultSchedule();
+    const todayDow = U.weekdayKeyOf(U.todayKey());
+
     const container = mount.querySelector('#workouts-tab-body');
     container.innerHTML = `
       <div class="stack-md">
+        <!-- Compact Weekly Schedule Card (controls what Today prompts you to start) -->
+        <section class="card card-compact" aria-label="Weekly workout schedule">
+          <div class="card-header" style="margin-bottom:${schedule.mode === 'weekly' ? '14px' : '8px'};">
+            <div>
+              <h2 class="card-title" style="font-size:1.08rem;">Weekly schedule</h2>
+              <div style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:2px;">
+                ${schedule.mode === 'weekly'
+                  ? 'Assign which workout Today prompts you to start on each day of the week.'
+                  : 'Auto-advances Push → Pull → Legs → Core / Cardio after each completed workout.'}
+              </div>
+            </div>
+            <div class="segmented" role="group" aria-label="Schedule mode">
+              <button type="button" class="${schedule.mode === 'weekly' ? 'is-active' : ''}" data-sched-mode="weekly">By weekday</button>
+              <button type="button" class="${schedule.mode === 'rotation' ? 'is-active' : ''}" data-sched-mode="rotation">Auto rotation</button>
+            </div>
+          </div>
+
+          ${schedule.mode === 'weekly' ? `
+            <div class="schedule-grid">
+              ${U.WEEKDAY_KEYS.map(dk => {
+                const assigned = (schedule.days && schedule.days[dk]) || 'rest';
+                const isToday = dk === todayDow;
+                return `
+                  <div class="schedule-day ${isToday ? 'is-today' : ''}">
+                    <label class="schedule-day-label" for="sched-${dk}">
+                      <span>${U.WEEKDAY_SHORT[dk]}</span>
+                      ${isToday ? '<span style="font-size:0.58rem;letter-spacing:0.03em;">•</span>' : ''}
+                    </label>
+                    <select id="sched-${dk}" class="schedule-select is-${assigned}" data-sched-day="${dk}" aria-label="${U.WEEKDAY_LONG[dk]} workout">
+                      <option value="push" ${assigned === 'push' ? 'selected' : ''}>Push</option>
+                      <option value="pull" ${assigned === 'pull' ? 'selected' : ''}>Pull</option>
+                      <option value="legs" ${assigned === 'legs' ? 'selected' : ''}>Legs</option>
+                      <option value="core" ${assigned === 'core' ? 'selected' : ''}>Core / Cardio</option>
+                      <option value="rest" ${assigned === 'rest' ? 'selected' : ''}>Rest</option>
+                    </select>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : `
+            <div style="font-size:var(--text-xs);color:var(--ink-secondary);padding:6px 2px;">
+              Next scheduled in rotation: <strong>${U.escapeHtml(U.SPLIT_META[U.getNextSplit(state.workouts)].name)} Day</strong> — start it from <a href="#/today" style="color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px;">Today</a>.
+            </div>
+          `}
+        </section>
+
         <!-- Exact Same Ordered 4-Day Split Cards: 1. Push → 2. Pull → 3. Legs → 4. Core / Cardio -->
         ${renderSplitCardsHtml(templateSplit, state, { showUpNext: false, dataAttr: 'data-tsplit' })}
 
@@ -1448,12 +1532,11 @@ window.Cadence.Views.Workouts = (function () {
             <div>
               <h2 class="card-title">Day ${dayNum} · ${U.escapeHtml(meta.name)} routine</h2>
               <div id="routine-meta-count" style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:3px;" class="tabular">
-                ${list.length} ${list.length === 1 ? 'exercise' : 'exercises'} · ${totalSets} target ${totalSets === 1 ? 'set' : 'sets'} · Changes save automatically and load into Log session.
+                ${list.length} ${list.length === 1 ? 'exercise' : 'exercises'} · ${totalSets} target ${totalSets === 1 ? 'set' : 'sets'} · Changes save automatically for your next session.
               </div>
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn btn-primary btn-sm" id="btn-add-tpl-ex">${Icons.plus} Add exercise</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-start-from-tpl">Log ${U.escapeHtml(meta.name)} ${Icons.arrowRight}</button>
             </div>
           </div>
 
@@ -1536,6 +1619,24 @@ window.Cadence.Views.Workouts = (function () {
       </div>
     `;
 
+    // Weekly schedule controls
+    container.querySelectorAll('[data-sched-mode]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-sched-mode');
+        Store.updateSchedule({ mode });
+        UI.toast(mode === 'weekly' ? 'Switched to weekday schedule' : 'Switched to auto 4-day rotation');
+      });
+    });
+
+    container.querySelectorAll('[data-sched-day]').forEach(sel => {
+      sel.addEventListener('change', () => {
+        const dk = sel.getAttribute('data-sched-day');
+        const val = sel.value;
+        Store.updateSchedule({ days: { [dk]: val } });
+        UI.toast(`${U.WEEKDAY_LONG[dk]} set to ${val === 'rest' ? 'Rest' : U.SPLIT_META[val].name}`);
+      });
+    });
+
     // Switch split card (Push / Pull / Legs / Core / Cardio)
     container.querySelectorAll('[data-tsplit]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -1569,7 +1670,7 @@ window.Cadence.Views.Workouts = (function () {
         const metaEl = container.querySelector('#routine-meta-count');
         if (metaEl) {
           const sumSets = next.reduce((s, ex) => s + (Number(ex.defaultSets) || (ex.type === 'cardio' ? 1 : 3)), 0);
-          metaEl.textContent = `${next.length} ${next.length === 1 ? 'exercise' : 'exercises'} · ${sumSets} target ${sumSets === 1 ? 'set' : 'sets'} · Changes save automatically and load into Log session.`;
+          metaEl.textContent = `${next.length} ${next.length === 1 ? 'exercise' : 'exercises'} · ${sumSets} target ${sumSets === 1 ? 'set' : 'sets'} · Changes save automatically for your next session.`;
         }
       });
     });
@@ -1669,14 +1770,6 @@ window.Cadence.Views.Workouts = (function () {
       });
     });
 
-    // Jump straight into logging this routine
-    container.querySelector('#btn-start-from-tpl').addEventListener('click', () => {
-      draft = buildDraftFromSplit(templateSplit);
-      Store.saveDraft(draft);
-      activeTab = 'log';
-      render(mount, app);
-    });
-
     // Restore defaults
     container.querySelector('#btn-reset-tpls').addEventListener('click', () => {
       UI.confirmDialog({
@@ -1684,13 +1777,12 @@ window.Cadence.Views.Workouts = (function () {
         message: 'Resets Push, Pull, Legs, and Core / Cardio routines back to the built-in exercises. Your logged workout history will not be affected.',
         confirmLabel: 'Restore defaults',
         onConfirm() {
-        const activeSplit = templateSplit;
-        Store.saveDraft(null);
-        draft = null;
-        Store.resetTemplates();
-        draft = buildDraftFromSplit(activeSplit);
-        Store.saveDraft(draft);
-        UI.toast('Default routines restored');
+          app.stopTimer();
+          Store.saveDraft(null);
+          draft = null;
+          app.syncSessionTimerUI();
+          Store.resetTemplates();
+          UI.toast('Default routines restored');
         }
       });
     });
@@ -1721,25 +1813,29 @@ window.Cadence.Views.Workouts = (function () {
           <div class="card empty-state">
             <div class="empty-state-icon">${Icons.dumbbell}</div>
             <div style="font-weight:600;color:var(--ink-primary);">No sessions logged yet</div>
-            <div style="font-size:var(--text-sm);">Switch to Log session to record your first Push, Pull, Legs, or Core / Cardio workout.</div>
+            <div style="font-size:var(--text-sm);">Start today's scheduled workout from <a href="#/today" style="color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px;">Today</a> to record your first session.</div>
           </div>
         ` : `
           <div class="stack-sm">
             ${list.map(wk => {
               const st = U.summarizeWorkout(wk);
               const open = expandedSessionIds.has(wk.id);
-              const bits = [`${wk.exercises.length} exercises`, `${st.totalSets} sets`];
+              const setLabel = st.skippedSets > 0
+                ? `${st.totalSets}/${st.plannedSets} sets done`
+                : `${st.totalSets} sets`;
+              const bits = [`${wk.exercises.length} exercises`, setLabel];
               if (st.totalVolume > 0) bits.push(`${U.fmtNumber(st.totalVolume)} ${unit}`);
               if (st.totalCardioMin > 0) bits.push(`${st.totalCardioMin} min cardio`);
               if (wk.durationMin) bits.push(`${wk.durationMin}m`);
               return `
                 <article class="history-card">
                   <button type="button" class="history-head" data-toggle-hist="${wk.id}" aria-expanded="${open}">
-                    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+                    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;min-width:0;">
                       ${UI.splitBadgeHtml(wk.split)}
-                      <div>
-                        <div style="font-weight:650;font-size:var(--text-sm);color:var(--ink-primary);">
-                          ${U.escapeHtml(U.formatDateMedium(wk.date))}
+                      <div style="min-width:0;">
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:650;font-size:var(--text-sm);color:var(--ink-primary);">
+                          <span>${U.escapeHtml(U.formatDateMedium(wk.date))}</span>
+                          ${st.skippedSets > 0 ? `<span class="badge badge-neutral" style="font-size:0.65rem;padding:2px 7px;">${st.skippedSets} skipped</span>` : ''}
                         </div>
                         <div style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:2px;" class="tabular">
                           ${U.escapeHtml(bits.join(' · '))}
@@ -1754,25 +1850,29 @@ window.Cadence.Views.Workouts = (function () {
                       ${wk.note ? `<p style="font-size:var(--text-xs);color:var(--ink-secondary);font-style:italic;padding:12px 0 4px;">“${U.escapeHtml(wk.note)}”</p>` : ''}
                       <div>
                         ${wk.exercises.map(ex => {
-                          let setsText = '';
-                          if (ex.type === 'cardio') {
-                            setsText = ex.sets.map(s => [
-                              s.durationMin ? `${s.durationMin} min` : '',
-                              s.distance ? `${U.round1(Number(s.distance))} ${dUnit}` : '',
-                              s.note || ''
-                            ].filter(Boolean).join(' · ')).join(' / ');
-                          } else if (ex.type === 'timed') {
-                            setsText = ex.sets.map(s => `${s.durationSec || 0}s${s.note ? ` (${s.note})` : ''}`).join(', ');
-                          } else {
-                            setsText = ex.sets.map(s => `${Number(s.weight) > 0 ? `${U.fmtLift(s.weight)} ${unit}` : 'BW'} × ${s.reps || 0}${Number(s.setSec) > 0 ? ` (${U.formatSetTime(s.setSec)})` : ''}`).join('  ·  ');
-                          }
+                          const chipsHtml = (ex.sets || []).map(s => {
+                            const isSkipped = s.done === false;
+                            let txt = '';
+                            if (ex.type === 'cardio') {
+                              txt = [
+                                s.durationMin ? `${s.durationMin} min` : '',
+                                s.distance ? `${U.round1(Number(s.distance))} ${dUnit}` : '',
+                                s.note || ''
+                              ].filter(Boolean).join(' · ') || 'Cardio';
+                            } else if (ex.type === 'timed') {
+                              txt = `${s.durationSec || 0}s${s.note ? ` (${s.note})` : ''}`;
+                            } else {
+                              txt = `${Number(s.weight) > 0 ? `${U.fmtLift(s.weight)} ${unit}` : 'BW'} × ${s.reps || 0}${Number(s.setSec) > 0 ? ` (${U.formatSetTime(s.setSec)})` : ''}`;
+                            }
+                            return `<span class="${isSkipped ? 'set-chip-skipped' : 'set-chip-done'}" title="${isSkipped ? 'Skipped' : 'Completed'}">${U.escapeHtml(txt)}</span>`;
+                          }).join('<span style="color:var(--border-strong);">·</span>');
                           return `
                             <div class="history-ex-item">
                               <div>
                                 <strong style="color:var(--ink-primary);">${U.escapeHtml(ex.name)}</strong>
                                 ${ex.muscle ? `<span style="font-size:0.72rem;color:var(--ink-muted);margin-left:6px;">${U.escapeHtml(ex.muscle)}</span>` : ''}
                               </div>
-                              <div class="tabular" style="font-size:var(--text-xs);color:var(--ink-secondary);">${U.escapeHtml(setsText)}</div>
+                              <div class="set-chip-list tabular" style="font-size:var(--text-xs);">${chipsHtml}</div>
                             </div>
                           `;
                         }).join('')}
@@ -1820,17 +1920,16 @@ window.Cadence.Views.Workouts = (function () {
           date: wk.date,
           timerElapsedSec: Math.max(0, Number(wk.durationMin) || 0) * 60,
           timerStartedAt: null,
+          activeSetTimer: null,
           note: wk.note || '',
           exercises: wk.exercises.map(ex => ({
             ...ex,
-            sets: ex.sets.map(s => ({ ...s, done: true }))
+            sets: ex.sets.map(s => ({ ...s, done: s.done !== false }))
           }))
         };
         Store.saveDraft(draft);
         app.syncSessionTimerUI();
-        activeTab = 'log';
-        render(mount, app);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        window.location.hash = '#/session';
       });
     });
 
@@ -1846,6 +1945,7 @@ window.Cadence.Views.Workouts = (function () {
           date: U.todayKey(),
           timerElapsedSec: 0,
           timerStartedAt: null,
+          activeSetTimer: null,
           note: '',
           exercises: wk.exercises.map(ex => ({
             ...ex,
@@ -1858,9 +1958,8 @@ window.Cadence.Views.Workouts = (function () {
         };
         Store.saveDraft(draft);
         app.syncSessionTimerUI();
-        activeTab = 'log';
-        render(mount, app);
-        UI.toast(`Loaded ${U.SPLIT_META[wk.split].name} session into logger`);
+        window.location.hash = '#/session';
+        UI.toast(`Started ${U.SPLIT_META[wk.split].name} from previous log`);
       });
     });
 
@@ -2278,17 +2377,26 @@ window.Cadence.Views.Workouts = (function () {
     });
   }
 
+  /* ---- Workouts Page (#/workouts) — Pure Planner, Schedule, Walks & History ---- */
   function render(mount, app, params = {}) {
+    // Redirect any legacy active-logging URL cleanly to #/session
+    if (params.tab === 'log' || (params.split && U.SPLIT_ORDER.includes(params.split))) {
+      const target = params.split && U.SPLIT_ORDER.includes(params.split)
+        ? `#/session?split=${params.split}`
+        : '#/session';
+      history.replaceState(null, '', target);
+      renderSession(mount, app, params);
+      return;
+    }
+
     if (params.tab) {
       if (params.tab === 'templates' || params.tab === 'routines') activeTab = 'routines';
       else if (params.tab === 'walks' || params.tab === 'movement') activeTab = 'walks';
-      else if (params.tab === 'log' || params.tab === 'history') activeTab = params.tab;
+      else if (params.tab === 'history') activeTab = 'history';
     }
-    if (params.split && U.SPLIT_ORDER.includes(params.split)) {
-      activeTab = 'log';
-      templateSplit = params.split;
+    if (!['routines', 'walks', 'history'].includes(activeTab)) {
+      activeTab = 'routines';
     }
-    ensureDraft(params.split);
 
     const state = Store.getState();
 
@@ -2296,15 +2404,14 @@ window.Cadence.Views.Workouts = (function () {
       <div class="page-view stack-md">
         <header class="page-header">
           <div>
-            <div class="page-eyebrow">4-day rotation · Push → Pull → Legs → Core / Cardio</div>
+            <div class="page-eyebrow">Planner &amp; logbook · Push → Pull → Legs → Core / Cardio</div>
             <h1 class="page-title">Workouts</h1>
-            <p class="page-subtitle">Customize your 4-day split or log daily walks &amp; runs separately.</p>
+            <p class="page-subtitle">Set your weekly schedule, customize routines, log walks &amp; runs, or review past sessions.</p>
           </div>
           <div class="page-actions">
             <div class="segmented" role="tablist" aria-label="Workouts section">
-              <button type="button" class="${activeTab === 'log' ? 'is-active' : ''}" data-wtab="log">Log session</button>
-              <button type="button" class="${activeTab === 'walks' ? 'is-active' : ''}" data-wtab="walks">Walks &amp; runs</button>
               <button type="button" class="${activeTab === 'routines' ? 'is-active' : ''}" data-wtab="routines">Routines</button>
+              <button type="button" class="${activeTab === 'walks' ? 'is-active' : ''}" data-wtab="walks">Walks &amp; runs</button>
               <button type="button" class="${activeTab === 'history' ? 'is-active' : ''}" data-wtab="history">History</button>
             </div>
           </div>
@@ -2317,9 +2424,6 @@ window.Cadence.Views.Workouts = (function () {
     mount.querySelectorAll('[data-wtab]').forEach(btn => {
       btn.addEventListener('click', () => {
         activeTab = btn.getAttribute('data-wtab');
-        if (activeTab === 'routines' && draft && draft.split) {
-          templateSplit = draft.split;
-        }
         if (window.location.hash.includes('?')) {
           history.replaceState(null, '', '#/workouts');
         }
@@ -2327,10 +2431,87 @@ window.Cadence.Views.Workouts = (function () {
       });
     });
 
-    if (activeTab === 'log') renderLogTab(mount, state, app);
-    else if (activeTab === 'walks') renderWalksTab(mount, state, app);
-    else if (activeTab === 'routines') renderRoutinesTab(mount, state, app);
-    else renderHistoryTab(mount, state, app);
+    if (activeTab === 'walks') renderWalksTab(mount, state, app);
+    else if (activeTab === 'history') renderHistoryTab(mount, state, app);
+    else renderRoutinesTab(mount, state, app);
+  }
+
+  /* ---- Dedicated Active Workout Session (#/session, launched from Today) ---- */
+  function renderSession(mount, app, params = {}) {
+    const state = Store.getState();
+    const sched = U.getScheduledSplitForDate(state.schedule, state.workouts, U.todayKey());
+    const fallbackSplit = sched.isRest ? U.getNextSplit(state.workouts) : sched.split;
+    const requested = params.split && U.SPLIT_ORDER.includes(params.split) ? params.split : null;
+
+    if (params.fresh === '1' && requested) {
+      draft = buildDraftFromSplit(requested);
+      Store.saveDraft(draft);
+      history.replaceState(null, '', '#/session');
+    } else {
+      ensureDraft(requested || fallbackSplit);
+      if (params.split) {
+        history.replaceState(null, '', '#/session');
+      }
+    }
+
+    const isEditingPast = Boolean(draft && draft.editingId);
+    const hasProgress = Boolean(
+      draft && !isEditingPast && (
+        draft.timerStartedAt ||
+        (draft.timerElapsedSec || 0) > 0 ||
+        (draft.activeSetTimer && draft.activeSetTimer.startedAt) ||
+        (draft.exercises || []).some(ex => (ex.sets || []).some(s => s.done || Number(s.setSec) > 0))
+      )
+    );
+
+    mount.innerHTML = `
+      <div class="page-view stack-md">
+        <header class="page-header">
+          <div>
+            <a href="${isEditingPast ? '#/workouts?tab=history' : '#/today'}" class="back-link">
+              ${Icons.arrowLeft} ${isEditingPast ? 'Back to History' : 'Back to Today'}
+            </a>
+            <h1 class="page-title">${isEditingPast ? 'Edit <em>workout</em>' : "Today's <em>workout</em>"}</h1>
+            <p class="page-subtitle">
+              ${isEditingPast
+                ? 'Update completed or skipped sets, exercises, weights, and reps.'
+                : 'Check off each set you complete — leave missed sets unchecked to record them as skipped.'}
+            </p>
+          </div>
+          ${hasProgress ? `
+            <div class="page-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-discard-session" style="color:var(--fig);">
+                ${Icons.trash} Discard
+              </button>
+            </div>
+          ` : ''}
+        </header>
+
+        <div id="workouts-tab-body"></div>
+      </div>
+    `;
+
+    const discardBtn = mount.querySelector('#btn-discard-session');
+    if (discardBtn) {
+      discardBtn.addEventListener('click', () => {
+        UI.confirmDialog({
+          title: 'Discard active workout?',
+          message: 'Clears your unchecked/checked progress and stops any running timers for this session.',
+          confirmLabel: 'Discard',
+          danger: true,
+          onConfirm() {
+            app.stopTimer();
+            draft = null;
+            Store.saveDraft(null);
+            app.syncSessionTimerUI();
+            window.location.hash = '#/today';
+            UI.toast('Active workout discarded');
+          }
+        });
+      });
+    }
+
+    renderLogTab(mount, Store.getState(), app);
   }
 
   function syncDraftAfterUnitChange() {
@@ -2366,6 +2547,7 @@ window.Cadence.Views.Workouts = (function () {
 
   return {
     render,
+    renderSession,
     syncDraftAfterUnitChange,
     updateTimerDisplay,
     updateSessionTimerDisplay,

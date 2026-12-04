@@ -57,6 +57,15 @@ window.Cadence.Store = (function () {
       weights: Array.isArray(raw.weights) ? raw.weights : [],
       workouts: Array.isArray(raw.workouts) ? raw.workouts : [],
       activities: Array.isArray(raw.activities) ? raw.activities : [],
+      schedule: {
+        mode: (raw.schedule && (raw.schedule.mode === 'rotation' || raw.schedule.mode === 'weekly'))
+          ? raw.schedule.mode
+          : base.schedule.mode,
+        days: {
+          ...base.schedule.days,
+          ...((raw.schedule && raw.schedule.days) || {})
+        }
+      },
       templates: {
         ...base.templates,
         ...(raw.templates || {})
@@ -245,6 +254,18 @@ window.Cadence.Store = (function () {
     commit();
   }
 
+  function updateSchedule(patch) {
+    const cur = state.schedule || Seed.getDefaultSchedule();
+    state.schedule = {
+      mode: patch.mode || cur.mode,
+      days: {
+        ...cur.days,
+        ...(patch.days || {})
+      }
+    };
+    commit();
+  }
+
   function dismissDemoBanner() {
     state.demoBannerDismissed = true;
     commit();
@@ -394,9 +415,11 @@ window.Cadence.Store = (function () {
     }
     const unit = state.settings.unit;
     const prevSettings = { ...state.settings };
+    const prevSchedule = JSON.parse(JSON.stringify(state.schedule || Seed.getDefaultSchedule()));
     const prevTemplates = JSON.parse(JSON.stringify(state.templates || Seed.getDefaultTemplates()));
     const fresh = Seed.createEmptyState();
     fresh.settings = prevSettings;
+    fresh.schedule = prevSchedule;
     fresh.templates = prevTemplates;
     if (unit === 'kg') {
       fresh.goal.startWeight = U.convertWeight(fresh.goal.startWeight, 'lbs', 'kg', 'body');
@@ -507,6 +530,7 @@ window.Cadence.Store = (function () {
     saveDraft,
     updateGoal,
     updateSettings,
+    updateSchedule,
     dismissDemoBanner,
     setUnit,
     getSnapshots,

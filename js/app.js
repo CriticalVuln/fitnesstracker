@@ -27,7 +27,7 @@ window.Cadence.App = (function () {
   function parseHash() {
     const raw = (window.location.hash || '#/today').replace(/^#\/?/, '');
     const [pathPart, queryPart] = raw.split('?');
-    const id = ROUTES.some(r => r.id === pathPart) ? pathPart : 'today';
+    const id = (pathPart === 'session' || ROUTES.some(r => r.id === pathPart)) ? pathPart : 'today';
     const params = {};
     if (queryPart) {
       const sp = new URLSearchParams(queryPart);
@@ -117,7 +117,7 @@ window.Cadence.App = (function () {
     const setRunning = Boolean(activeSet);
     const topBtn = document.getElementById('topbar-session-btn');
     if (topBtn) {
-      if (running && currentRouteId !== 'workouts') {
+      if (running && currentRouteId !== 'session') {
         topBtn.hidden = false;
         topBtn.querySelector('[data-session-text]').textContent = U.formatElapsed(elapsedSec);
       } else {
@@ -155,15 +155,17 @@ window.Cadence.App = (function () {
     const desktopNav = document.getElementById('nav-desktop');
     const mobileNav = document.getElementById('nav-mobile');
 
+    const activeNavId = currentRouteId === 'session' ? 'today' : currentRouteId;
+
     desktopNav.innerHTML = ROUTES.map(r => `
-      <a href="#/${r.id}" class="nav-link ${r.id === currentRouteId ? 'is-active' : ''}" data-route="${r.id}">
+      <a href="#/${r.id}" class="nav-link ${r.id === activeNavId ? 'is-active' : ''}" data-route="${r.id}">
         ${Icons[r.icon]}
         <span>${r.label}</span>
       </a>
     `).join('');
 
     mobileNav.innerHTML = ROUTES.map(r => `
-      <a href="#/${r.id}" class="nav-mobile-link ${r.id === currentRouteId ? 'is-active' : ''}" data-route="${r.id}">
+      <a href="#/${r.id}" class="nav-mobile-link ${r.id === activeNavId ? 'is-active' : ''}" data-route="${r.id}">
         ${Icons[r.icon]}
         <span>${r.label}</span>
       </a>
@@ -179,7 +181,10 @@ window.Cadence.App = (function () {
 
   function renderRoute(scrollTop = false) {
     const { id, params } = parseHash();
-    const route = ROUTES.find(r => r.id === id) || ROUTES[0];
+    const isSession = id === 'session';
+    const route = isSession
+      ? { id: 'session', narrow: false, title: 'Active Workout — Cadence' }
+      : (ROUTES.find(r => r.id === id) || ROUTES[0]);
     const routeChanged = route.id !== currentRouteId;
     currentRouteId = route.id;
     document.title = route.title;
@@ -192,6 +197,7 @@ window.Cadence.App = (function () {
     const api = { getTimerState, startTimer, stopTimer, syncSessionTimerUI };
 
     if (route.id === 'today') Views.Today.render(main, api);
+    else if (route.id === 'session') Views.Workouts.renderSession(main, api, params);
     else if (route.id === 'weight') Views.Weight.render(main, api);
     else if (route.id === 'workouts') Views.Workouts.render(main, api, params);
     else if (route.id === 'progress') Views.Progress.render(main, api);
@@ -221,14 +227,14 @@ window.Cadence.App = (function () {
     const topTimerBtn = document.getElementById('topbar-timer-btn');
     if (topTimerBtn) {
       topTimerBtn.addEventListener('click', () => {
-        window.location.hash = '#/workouts';
+        window.location.hash = '#/session';
       });
     }
 
     const topSessionBtn = document.getElementById('topbar-session-btn');
     if (topSessionBtn) {
       topSessionBtn.addEventListener('click', () => {
-        window.location.hash = '#/workouts';
+        window.location.hash = '#/session';
       });
     }
 

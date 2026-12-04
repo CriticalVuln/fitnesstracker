@@ -105,7 +105,7 @@ window.Cadence.Views.Progress = (function () {
       let total = 0;
       for (const wk of workouts) {
         if (wk.date >= mon && wk.date <= sun) {
-          const sets = (wk.exercises || []).reduce((s, ex) => s + (ex.sets ? ex.sets.length : 0), 0);
+          const sets = (wk.exercises || []).reduce((s, ex) => s + (ex.sets || []).filter(x => x.done !== false).length, 0);
           bySplit[wk.split] = (bySplit[wk.split] || 0) + sets;
           total += sets;
         }
@@ -181,49 +181,51 @@ window.Cadence.Views.Progress = (function () {
     let metricUnit = unit;
     if (currentEx) {
       exPoints = currentEx.logs.map(log => {
+        const doneSets = (log.sets || []).filter(s => s.done !== false);
+        if (!doneSets.length) return null;
         if (currentEx.type === 'cardio') {
           if (selectedMetric === 'distance') {
             metricLabel = 'Distance';
             metricUnit = dUnit;
-            const d = log.sets.reduce((s, x) => s + (Number(x.distance) || 0), 0);
-            return { date: log.date, value: U.round1(d), detail: log.sets[0] ? `${log.sets[0].durationMin || 0} min` : '' };
+            const d = doneSets.reduce((s, x) => s + (Number(x.distance) || 0), 0);
+            return { date: log.date, value: U.round1(d), detail: doneSets[0] ? `${doneSets[0].durationMin || 0} min` : '' };
           }
           metricLabel = 'Duration';
           metricUnit = 'min';
-          const mins = log.sets.reduce((s, x) => s + (Number(x.durationMin) || 0), 0);
-          return { date: log.date, value: U.round1(mins), detail: log.sets[0] && log.sets[0].note ? log.sets[0].note : '' };
+          const mins = doneSets.reduce((s, x) => s + (Number(x.durationMin) || 0), 0);
+          return { date: log.date, value: U.round1(mins), detail: doneSets[0] && doneSets[0].note ? doneSets[0].note : '' };
         }
         if (currentEx.type === 'timed') {
           metricLabel = 'Best hold';
           metricUnit = 'sec';
-          const best = Math.max(0, ...log.sets.map(x => Number(x.durationSec) || 0));
-          return { date: log.date, value: best, detail: `${log.sets.length} sets (${log.sets.map(s => `${s.durationSec || 0}s`).join(', ')})` };
+          const best = Math.max(0, ...doneSets.map(x => Number(x.durationSec) || 0));
+          return { date: log.date, value: best, detail: `${doneSets.length} ${doneSets.length === 1 ? 'set' : 'sets'} (${doneSets.map(s => `${s.durationSec || 0}s`).join(', ')})` };
         }
         // strength
-        const hasWeight = log.sets.some(s => (Number(s.weight) || 0) > 0);
+        const hasWeight = doneSets.some(s => (Number(s.weight) || 0) > 0);
         if (!hasWeight) {
           metricLabel = 'Total reps';
           metricUnit = 'reps';
-          const tr = log.sets.reduce((s, x) => s + (Number(x.reps) || 0), 0);
-          return { date: log.date, value: tr, detail: `Bodyweight · ${log.sets.map(s => s.reps || 0).join(', ')}` };
+          const tr = doneSets.reduce((s, x) => s + (Number(x.reps) || 0), 0);
+          return { date: log.date, value: tr, detail: `Bodyweight · ${doneSets.map(s => s.reps || 0).join(', ')}` };
         }
         if (selectedMetric === 'weight') {
           metricLabel = 'Top weight';
           metricUnit = unit;
-          const topSet = log.sets.reduce((a, b) => (Number(b.weight) || 0) > (Number(a.weight) || 0) ? b : a, log.sets[0]);
+          const topSet = doneSets.reduce((a, b) => (Number(b.weight) || 0) > (Number(a.weight) || 0) ? b : a, doneSets[0]);
           return { date: log.date, value: U.roundHalf(Number(topSet.weight) || 0), detail: `Top set: ${U.fmtLift(topSet.weight)} ${unit} × ${topSet.reps}` };
         }
         if (selectedMetric === 'volume') {
           metricLabel = 'Session volume';
           metricUnit = unit;
-          const vol = Math.round(log.sets.reduce((s, x) => s + (Number(x.weight) || 0) * (Number(x.reps) || 0), 0));
-          return { date: log.date, value: vol, detail: `${log.sets.length} working sets` };
+          const vol = Math.round(doneSets.reduce((s, x) => s + (Number(x.weight) || 0) * (Number(x.reps) || 0), 0));
+          return { date: log.date, value: vol, detail: `${doneSets.length} working ${doneSets.length === 1 ? 'set' : 'sets'}` };
         }
         metricLabel = 'Est. 1RM';
         metricUnit = unit;
         let bestRm = 0;
-        let bestSet = log.sets[0];
-        for (const s of log.sets) {
+        let bestSet = doneSets[0];
+        for (const s of doneSets) {
           const rm = U.estimate1RM(s.weight, s.reps);
           if (rm > bestRm) { bestRm = rm; bestSet = s; }
         }
@@ -232,22 +234,25 @@ window.Cadence.Views.Progress = (function () {
           value: U.round1(bestRm),
           detail: bestSet ? `Best set: ${U.fmtLift(bestSet.weight)} ${unit} × ${bestSet.reps}` : ''
         };
-      });
+      }).filter(Boolean);
     }
 
     const exDelta = exPoints.length >= 2
       ? U.round1(exPoints[exPoints.length - 1].value - exPoints[0].value)
       : null;
 
-    // Personal Records rows
+    // Personal Records rows (only completed sets count)
     const prRows = catalog
       .filter(c => prSplitFilter === 'all' || c.split === prSplitFilter)
       .map(c => {
         let bestText = '—';
         let bestDate = '';
         let bestScore = -1;
+        let completedSessions = 0;
         for (const log of c.logs) {
-          for (const s of log.sets) {
+          const doneSets = (log.sets || []).filter(s => s.done !== false);
+          if (doneSets.length > 0) completedSessions++;
+          for (const s of doneSets) {
             if (c.type === 'cardio') {
               const sc = Number(s.durationMin) || 0;
               if (sc >= bestScore) {
@@ -274,7 +279,7 @@ window.Cadence.Views.Progress = (function () {
             }
           }
         }
-        return { name: c.name, split: c.split, muscle: c.muscle, sessions: c.logs.length, bestText, bestDate };
+        return { name: c.name, split: c.split, muscle: c.muscle, sessions: completedSessions, bestText, bestDate };
       });
 
     const weeklyBars = computeWeeklyBars(workouts);
@@ -291,6 +296,7 @@ window.Cadence.Views.Progress = (function () {
         const timedLogs = c.logs
           .map(log => {
             const validSets = (log.sets || [])
+              .filter(s => s.done !== false)
               .map(s => ({ ...s, _sec: getSetSeconds(c.type, s) }))
               .filter(s => s._sec > 0);
             return validSets.length ? { date: log.date, sets: validSets } : null;
@@ -531,7 +537,7 @@ window.Cadence.Views.Progress = (function () {
                     `;
                   }).join('')}
                 </select>
-                ${currentEx && currentEx.type === 'strength' && currentEx.logs.some(l => l.sets.some(s => Number(s.weight) > 0)) ? `
+                ${currentEx && currentEx.type === 'strength' && currentEx.logs.some(l => (l.sets || []).some(s => s.done !== false && Number(s.weight) > 0)) ? `
                   <div class="segmented">
                     <button type="button" class="${selectedMetric === '1rm' ? 'is-active' : ''}" data-metric="1rm">Est. 1RM</button>
                     <button type="button" class="${selectedMetric === 'weight' ? 'is-active' : ''}" data-metric="weight">Weight</button>

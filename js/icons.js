@@ -42,6 +42,10 @@ window.Cadence.Icons = {
     <path d="M5 12h14M13 6l6 6-6 6" />
   </svg>`,
 
+  arrowLeft: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M19 12H5M11 6l-6 6 6 6" />
+  </svg>`,
+
   check: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M5 12.5l4.5 4.5L19 7.5" />
   </svg>`,

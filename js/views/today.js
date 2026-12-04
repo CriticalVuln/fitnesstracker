@@ -13,6 +13,7 @@ window.Cadence.Views.Today = (function () {
   const UI = window.Cadence.UI;
 
   let previewSplit = null;
+  let lastScheduleSig = '';
   let showNoteInput = false;
 
   function buildStatusSentence(summary, goal, unit) {
@@ -175,14 +176,60 @@ window.Cadence.Views.Today = (function () {
 
     const stepVal = unit === 'kg' ? 0.1 : 0.2;
 
-    // Determine Up Next split
-    const recommendedSplit = U.getNextSplit(workouts);
-    const activeSplit = previewSplit || recommendedSplit;
-    const splitMeta = U.SPLIT_META[activeSplit];
+    // Determine today's scheduled workout (weekday schedule or auto-rotation)
+    const sched = U.getScheduledSplitForDate(state.schedule, workouts, today);
+    const schedSig = `${sched.mode}:${sched.dayKey}:${sched.isRest ? 'rest' : sched.split}`;
+    if (lastScheduleSig && lastScheduleSig !== schedSig) {
+      previewSplit = null;
+    }
+    lastScheduleSig = schedSig;
+
+    // Check if there is an active in-progress workout draft
+    const savedDraft = Store.getDraft();
+    const hasActiveDraft = Boolean(
+      savedDraft && !savedDraft.editingId && Array.isArray(savedDraft.exercises) && (
+        savedDraft.timerStartedAt ||
+        (savedDraft.timerElapsedSec || 0) > 0 ||
+        (savedDraft.activeSetTimer && savedDraft.activeSetTimer.startedAt) ||
+        savedDraft.exercises.some(ex => (ex.sets || []).some(s => s.done || Number(s.setSec) > 0))
+      )
+    );
+    const draftDoneSets = hasActiveDraft
+      ? savedDraft.exercises.reduce((sum, ex) => sum + (ex.sets || []).filter(s => s.done).length, 0)
+      : 0;
+    const draftTotalSets = hasActiveDraft
+      ? savedDraft.exercises.reduce((sum, ex) => sum + (ex.sets || []).length, 0)
+      : 0;
+
+    const defaultSplit = hasActiveDraft
+      ? savedDraft.split
+      : (sched.isRest ? null : sched.split);
+    const activeSplit = previewSplit || defaultSplit;
+    const showingRest = !activeSplit;
+    const isResuming = Boolean(hasActiveDraft && activeSplit === savedDraft.split);
+    const splitMeta = activeSplit ? U.SPLIT_META[activeSplit] : null;
     const todayWorkouts = workouts.filter(w => w.date === today);
-    const activeTemplate = templates[activeSplit] || [];
-    const exPreview = activeTemplate.slice(0, 4).map(e => e.name).join(' · ')
-      + (activeTemplate.length > 4 ? ` · +${activeTemplate.length - 4} more` : '');
+    const activeExercises = isResuming
+      ? (savedDraft.exercises || [])
+      : (activeSplit ? (templates[activeSplit] || []) : []);
+    const activeTargetSets = isResuming
+      ? draftTotalSets
+      : activeExercises.reduce((s, e) => s + (Number(e.defaultSets) || (e.type === 'cardio' ? 1 : 3)), 0);
+    const exPreview = activeExercises.slice(0, 4).map(e => e.name).join(' · ')
+      + (activeExercises.length > 4 ? ` · +${activeExercises.length - 4} more` : '');
+    const schedKicker = sched.mode === 'weekly'
+      ? `Scheduled for ${sched.dayName}`
+      : 'Up next in rotation';
+    let loggedTodayChipHtml = '';
+    if (todayWorkouts.length === 1) {
+      const st0 = U.summarizeWorkout(todayWorkouts[0]);
+      const doneLbl = st0.skippedSets > 0
+        ? `${st0.totalSets}/${st0.plannedSets} sets logged today`
+        : 'Logged today';
+      loggedTodayChipHtml = `<a href="#/workouts?tab=history" class="badge badge-olive" style="font-size:0.66rem;padding:2px 8px;text-decoration:none;" title="View logged workout in History">${Icons.check} ${U.escapeHtml(doneLbl)} · View</a>`;
+    } else if (todayWorkouts.length > 1) {
+      loggedTodayChipHtml = `<a href="#/workouts?tab=history" class="badge badge-olive" style="font-size:0.66rem;padding:2px 8px;text-decoration:none;" title="View logged workouts in History">${Icons.check} ${todayWorkouts.length} logged today · View</a>`;
+    }
 
     // This week rhythm strip (Mon - Sun)
     const weekDates = U.getWeekDates(today);
@@ -323,73 +370,80 @@ window.Cadence.Views.Today = (function () {
           <div id="today-weight-chart"></div>
         </section>
 
-        <!-- #2 Priority: Compact Up-Next Workout Card + Quiet Walks/Runs Strip -->
+        <!-- #2 Priority: Scheduled Workout Prompt + Quiet Walks/Runs Strip -->
         <div class="stack-sm">
-        <section class="card card-compact" aria-label="Today's workout split">
-          ${todayWorkouts.length > 0 ? (() => {
-            const doneWk = todayWorkouts[0];
-            const stats = U.summarizeWorkout(doneWk);
-            const doneMeta = U.SPLIT_META[doneWk.split];
-            const summaryBits = [`${stats.totalSets} sets`];
-            if (stats.totalVolume > 0) summaryBits.push(`${U.fmtNumber(stats.totalVolume)} ${unit} volume`);
-            if (stats.totalCardioMin > 0) summaryBits.push(`${stats.totalCardioMin} min cardio`);
-            return `
-              <div class="upnext-card">
-                <div class="upnext-left">
-                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <span class="badge badge-olive">${Icons.check} Trained today</span>
-                    ${UI.splitBadgeHtml(doneWk.split)}
-                  </div>
-                  <div style="font-family:var(--font-display);font-size:1.3rem;font-weight:480;">
-                    ${U.escapeHtml(doneMeta.name)} session complete
-                  </div>
-                  <div class="upnext-exercises tabular">${U.escapeHtml(summaryBits.join(' · '))} · Next up: ${U.escapeHtml(U.SPLIT_META[recommendedSplit].name)}</div>
+        <section class="card card-compact" aria-label="Today's scheduled workout">
+          <div class="upnext-card">
+            <div class="upnext-left">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px 12px;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span class="card-kicker">${U.escapeHtml(schedKicker)}</span>
+                  ${isResuming
+                    ? `<span class="badge badge-olive tabular" style="font-size:0.66rem;padding:2px 8px;">In progress · ${draftDoneSets}/${draftTotalSets} sets</span>`
+                    : (!showingRest && sched.isRest
+                        ? `<span class="badge badge-neutral" style="font-size:0.66rem;padding:2px 7px;">Extra session</span>`
+                        : (!showingRest && !sched.isRest && activeSplit !== sched.split
+                            ? `<span class="badge badge-neutral" style="font-size:0.66rem;padding:2px 7px;">Swapped</span>`
+                            : ''))}
+                  ${loggedTodayChipHtml}
                 </div>
-                <div style="display:flex;gap:10px;flex-wrap:wrap;">
-                  <a href="#/workouts?tab=history" class="btn btn-secondary">View log</a>
-                  <a href="#/workouts?split=${recommendedSplit}" class="btn btn-ghost">Log another</a>
+                <div class="cycle-dots" role="group" aria-label="Choose workout split">
+                  ${U.SPLIT_ORDER.map(sp => {
+                    const m = U.SPLIT_META[sp];
+                    const isCur = sp === activeSplit;
+                    return `
+                      <button type="button"
+                        class="cycle-dot-btn ${isCur ? 'is-current' : ''}"
+                        data-preview-split="${sp}"
+                        style="${isCur ? `background:${m.bg};color:${m.color};border-color:${m.border};` : ''}">
+                        <span style="width:6px;height:6px;border-radius:50%;background:${m.color};"></span>
+                        ${U.escapeHtml(sp === 'core' ? 'Core/Cardio' : m.name)}
+                      </button>
+                    `;
+                  }).join('')}
                 </div>
               </div>
-            `;
-          })() : `
-            <div class="upnext-card">
-              <div class="upnext-left">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-                  <div style="display:flex;align-items:center;gap:8px;">
-                    <span class="card-kicker">Up next in rotation</span>
-                    ${activeSplit !== recommendedSplit ? `<span class="badge badge-neutral" style="font-size:0.66rem;padding:2px 7px;">Swapped</span>` : ''}
-                  </div>
-                  <div class="cycle-dots" role="group" aria-label="Preview workout split">
-                    ${U.SPLIT_ORDER.map(sp => {
-                      const m = U.SPLIT_META[sp];
-                      const isCur = sp === activeSplit;
-                      return `
-                        <button type="button"
-                          class="cycle-dot-btn ${isCur ? 'is-current' : ''}"
-                          data-preview-split="${sp}"
-                          style="${isCur ? `background:${m.bg};color:${m.color};border-color:${m.border};` : ''}">
-                          <span style="width:6px;height:6px;border-radius:50%;background:${m.color};"></span>
-                          ${U.escapeHtml(sp === 'core' ? 'Core/Cardio' : m.name)}
-                        </button>
-                      `;
-                    }).join('')}
-                  </div>
+
+              ${showingRest ? `
+                <div style="font-family:var(--font-display);font-size:1.38rem;font-weight:480;color:var(--ink-primary);">
+                  Rest day
+                  <span style="font-family:var(--font-sans);font-size:var(--text-xs);font-weight:500;color:var(--ink-muted);margin-left:8px;">
+                    Recovery scheduled
+                  </span>
                 </div>
+                <div class="upnext-exercises">Take the day to recover, or pick any workout above to log an extra session.</div>
+              ` : `
                 <div style="font-family:var(--font-display);font-size:1.38rem;font-weight:480;color:var(--ink-primary);">
                   ${U.escapeHtml(splitMeta.name)} Day
-                  <span style="font-family:var(--font-sans);font-size:var(--text-xs);font-weight:500;color:var(--ink-muted);margin-left:8px;">
-                    ${activeTemplate.length} exercises
+                  <span style="font-family:var(--font-sans);font-size:var(--text-xs);font-weight:500;color:var(--ink-muted);margin-left:8px;" class="tabular">
+                    ${activeExercises.length} ${activeExercises.length === 1 ? 'exercise' : 'exercises'} · ${activeTargetSets} ${activeTargetSets === 1 ? 'set' : 'sets'}
                   </span>
                 </div>
                 <div class="upnext-exercises">${U.escapeHtml(exPreview || splitMeta.subtitle)}</div>
-              </div>
+                <div style="margin-top:2px;">
+                  <a href="#/workouts" style="font-size:0.72rem;color:var(--ink-muted);text-decoration:underline;text-underline-offset:3px;">Edit schedule &amp; routines</a>
+                </div>
+              `}
+            </div>
+
+            ${showingRest ? `
+              <a href="#/workouts" class="btn btn-secondary" style="padding:11px 18px;">
+                Edit schedule
+                ${Icons.arrowRight}
+              </a>
+            ` : isResuming ? `
+              <button type="button" class="btn btn-olive-soft" id="btn-resume-session" style="padding:11px 20px;">
+                Resume ${U.escapeHtml(splitMeta.name)}
+                ${Icons.arrowRight}
+              </button>
+            ` : `
               <button type="button" class="btn btn-secondary" data-start-split="${activeSplit}"
                 style="border-color:${splitMeta.border};background:${splitMeta.bg};color:${splitMeta.color};padding:11px 20px;">
                 Start ${U.escapeHtml(splitMeta.name)}
                 ${Icons.arrowRight}
               </button>
-            </div>
-          `}
+            `}
+          </div>
         </section>
 
         <!-- Slim, Quiet Daily Walks & Runs Strip -->
@@ -524,17 +578,58 @@ window.Cadence.Views.Today = (function () {
 
     mount.querySelectorAll('[data-preview-split]').forEach(btn => {
       btn.addEventListener('click', () => {
-        previewSplit = btn.getAttribute('data-preview-split');
+        const picked = btn.getAttribute('data-preview-split');
+        if (sched.isRest && !hasActiveDraft && previewSplit === picked) {
+          previewSplit = null;
+        } else {
+          previewSplit = picked;
+        }
         render(mount, app);
       });
     });
+
+    const resumeBtn = mount.querySelector('#btn-resume-session');
+    if (resumeBtn) {
+      resumeBtn.addEventListener('click', () => {
+        previewSplit = null;
+        window.location.hash = '#/session';
+      });
+    }
 
     const startBtn = mount.querySelector('[data-start-split]');
     if (startBtn) {
       startBtn.addEventListener('click', () => {
         const sp = startBtn.getAttribute('data-start-split');
+        const spName = U.SPLIT_META[sp].name;
+        if (hasActiveDraft && savedDraft.split !== sp) {
+          const curName = U.SPLIT_META[savedDraft.split] ? U.SPLIT_META[savedDraft.split].name : 'active';
+          UI.confirmDialog({
+            title: `Start ${spName} instead?`,
+            message: `You have an in-progress ${curName} workout (${draftDoneSets}/${draftTotalSets} sets checked). Starting ${spName} will replace that unsaved session.`,
+            confirmLabel: `Start ${spName}`,
+            danger: true,
+            onConfirm() {
+              app.stopTimer();
+              previewSplit = null;
+              window.location.hash = `#/session?split=${sp}&fresh=1`;
+            }
+          });
+          return;
+        }
+        if (savedDraft && savedDraft.editingId) {
+          UI.confirmDialog({
+            title: `Start new ${spName} workout?`,
+            message: 'You were editing a past workout from History. Starting a new session will discard those unsaved edits.',
+            confirmLabel: `Start ${spName}`,
+            onConfirm() {
+              previewSplit = null;
+              window.location.hash = `#/session?split=${sp}&fresh=1`;
+            }
+          });
+          return;
+        }
         previewSplit = null;
-        window.location.hash = `#/workouts?split=${sp}`;
+        window.location.hash = `#/session?split=${sp}`;
       });
     }
 

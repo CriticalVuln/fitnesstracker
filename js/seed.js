@@ -91,6 +91,21 @@ window.Cadence.Seed = (function () {
     };
   }
 
+  function getDefaultSchedule() {
+    return {
+      mode: 'weekly', // 'weekly' | 'rotation'
+      days: {
+        mon: 'push',
+        tue: 'pull',
+        wed: 'legs',
+        thu: 'core',
+        fri: 'push',
+        sat: 'rest',
+        sun: 'rest'
+      }
+    };
+  }
+
   function createEmptyState() {
     const today = todayKey();
     return {
@@ -116,6 +131,7 @@ window.Cadence.Seed = (function () {
       weights: [],
       workouts: [],
       activities: [],
+      schedule: getDefaultSchedule(),
       templates: getDefaultTemplates()
     };
   }
@@ -434,6 +450,7 @@ window.Cadence.Seed = (function () {
       weights,
       workouts,
       activities: sampleActivities,
+      schedule: getDefaultSchedule(),
       templates: getDefaultTemplates()
     };
   }
@@ -441,6 +458,7 @@ window.Cadence.Seed = (function () {
   return {
     EXERCISE_LIBRARY,
     getDefaultTemplates,
+    getDefaultSchedule,
     createEmptyState,
     createSampleState
   };

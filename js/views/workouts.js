@@ -1,0 +1,1717 @@
+/* ==========================================================================
+   Cadence — View: Workouts (Day 1 Push → Day 2 Pull → Day 3 Legs → Day 4 Core / Cardio)
+   Full inline customizability: add, delete, reorder, rename, edit weight/reps/sets
+   across active sessions, saved default routines, and past logged history.
+   ========================================================================== */
+
+window.Cadence = window.Cadence || {};
+window.Cadence.Views = window.Cadence.Views || {};
+
+window.Cadence.Views.Workouts = (function () {
+  const U = window.Cadence.Utils;
+  const Icons = window.Cadence.Icons;
+  const Store = window.Cadence.Store;
+  const Seed = window.Cadence.Seed;
+  const UI = window.Cadence.UI;
+
+  let activeTab = 'log'; // 'log' | 'routines' | 'history'
+  let historyFilter = 'all';
+  let expandedSessionIds = new Set();
+  let templateSplit = 'push';
+  let draft = null;
+
+  function dayNumberOf(split) {
+    const idx = U.SPLIT_ORDER.indexOf(split);
+    return idx >= 0 ? idx + 1 : 1;
+  }
+
+  function makeSetsFromTemplateItem(item) {
+    if (Array.isArray(item.defaultSetList) && item.defaultSetList.length) {
+      return item.defaultSetList.map(s => ({ ...s, done: false }));
+    }
+    const sets = [];
+    const count = Math.max(1, Number(item.defaultSets) || (item.type === 'cardio' ? 1 : 3));
+    for (let i = 0; i < count; i++) {
+      if (item.type === 'cardio') {
+        sets.push({
+          durationMin: item.defaultMin ?? 25,
+          distance: item.defaultDist ?? '',
+          note: item.defaultNote || '',
+          done: false
+        });
+      } else if (item.type === 'timed') {
+        sets.push({
+          durationSec: item.defaultSec ?? 60,
+          note: item.defaultNote || '',
+          done: false
+        });
+      } else {
+        sets.push({
+          weight: item.defaultWeight ?? 0,
+          reps: item.defaultReps ?? 10,
+          done: false
+        });
+      }
+    }
+    return sets;
+  }
+
+  function templateItemFromDraftExercise(ex) {
+    const sets = ex.sets || [];
+    const first = sets[0] || {};
+    const base = {
+      name: ex.name.trim(),
+      muscle: ex.muscle || '',
+      type: ex.type || 'strength',
+      defaultSets: Math.max(1, sets.length),
+      updatedAt: Date.now()
+    };
+    if (ex.type === 'cardio') {
+      base.defaultMin = first.durationMin ?? 25;
+      base.defaultDist = first.distance ?? '';
+      base.defaultNote = first.note || '';
+    } else if (ex.type === 'timed') {
+      base.defaultSec = first.durationSec ?? 60;
+      base.defaultNote = first.note || '';
+    } else {
+      base.defaultWeight = first.weight ?? 0;
+      base.defaultReps = first.reps ?? 10;
+    }
+    // Preserve varied per-set weights/reps (e.g. pyramid sets) if sets differ
+    const allUniform = sets.every(s => {
+      if (ex.type === 'cardio') return s.durationMin === first.durationMin && s.distance === first.distance && (s.note || '') === (first.note || '');
+      if (ex.type === 'timed') return s.durationSec === first.durationSec && (s.note || '') === (first.note || '');
+      return s.weight === first.weight && s.reps === first.reps;
+    });
+    if (!allUniform && sets.length > 1) {
+      base.defaultSetList = sets.map(s => {
+        const copy = { ...s };
+        delete copy.done;
+        return copy;
+      });
+    }
+    return base;
+  }
+
+  function buildDraftFromSplit(split) {
+    const state = Store.getState();
+    const tpl = state.templates[split] || [];
+    const exercises = tpl.map(item => {
+      const last = U.getLastExerciseLog(state.workouts, item.name);
+      const templateIsNewer = Boolean(item.updatedAt) && (!last || item.updatedAt > (last.createdAt || 0));
+      let sets;
+      if (!templateIsNewer && last && last.exercise && last.exercise.sets && last.exercise.sets.length && (last.exercise.type || 'strength') === (item.type || 'strength')) {
+        sets = last.exercise.sets.map(s => {
+          if (item.type === 'cardio') {
+            return { durationMin: s.durationMin ?? 25, distance: s.distance ?? '', note: s.note || '', done: false };
+          }
+          if (item.type === 'timed') {
+            return { durationSec: s.durationSec ?? 60, note: s.note || '', done: false };
+          }
+          return { weight: s.weight ?? 0, reps: s.reps ?? 10, done: false };
+        });
+      } else {
+        sets = makeSetsFromTemplateItem(item);
+      }
+      return {
+        name: item.name,
+        muscle: item.muscle || '',
+        type: item.type || 'strength',
+        sets
+      };
+    });
+
+    return {
+      editingId: null,
+      editingCreatedAt: null,
+      split,
+      date: U.todayKey(),
+      timerElapsedSec: 0,
+      timerStartedAt: null,
+      note: '',
+      exercises
+    };
+  }
+
+  function getDraftElapsedSec(d = draft) {
+    if (!d) return 0;
+    const base = Math.max(0, Number(d.timerElapsedSec) || 0);
+    if (d.timerStartedAt) {
+      return base + Math.max(0, Math.floor((Date.now() - Number(d.timerStartedAt)) / 1000));
+    }
+    return base;
+  }
+
+  function isDraftTimerRunning(d = draft) {
+    return Boolean(d && d.timerStartedAt);
+  }
+
+  function refreshDraftIfUnstartedFor(split) {
+    if (!draft || draft.editingId || draft.split !== split) return;
+    const anyChecked = (draft.exercises || []).some(ex => (ex.sets || []).some(s => s.done));
+    if (!anyChecked) {
+      const prevElapsed = draft.timerElapsedSec || 0;
+      const prevStarted = draft.timerStartedAt || null;
+      draft = buildDraftFromSplit(split);
+      draft.timerElapsedSec = prevElapsed;
+      draft.timerStartedAt = prevStarted;
+      Store.saveDraft(draft);
+    }
+  }
+
+  function ensureDraft(requestedSplit) {
+    const state = Store.getState();
+    if (!draft) {
+      const saved = Store.getDraft();
+      if (saved && saved.split && Array.isArray(saved.exercises)) {
+        draft = saved;
+      }
+    }
+    const targetSplit = requestedSplit && U.SPLIT_ORDER.includes(requestedSplit) ? requestedSplit : null;
+    if (!draft) {
+      draft = buildDraftFromSplit(targetSplit || U.getNextSplit(state.workouts));
+      Store.saveDraft(draft);
+    } else if (targetSplit && draft.split !== targetSplit && !draft.editingId) {
+      const anyChecked = draft.exercises.some(ex => ex.sets.some(s => s.done));
+      if (!anyChecked) {
+        draft = buildDraftFromSplit(targetSplit);
+        Store.saveDraft(draft);
+      }
+    }
+  }
+
+  function convertSetsForType(oldSets, newType) {
+    const count = Math.max(1, (oldSets || []).length);
+    if (newType === 'cardio') {
+      return [{ durationMin: 25, distance: '', note: '', done: false }];
+    }
+    if (newType === 'timed') {
+      return Array.from({ length: count }, () => ({ durationSec: 60, note: '', done: false }));
+    }
+    return Array.from({ length: count }, () => ({ weight: 0, reps: 10, done: false }));
+  }
+
+  function formatLastSummary(last, type, unit) {
+    if (!last || !last.exercise) return 'First time logging this exercise';
+    const dUnit = U.distUnit(unit);
+    const sets = last.exercise.sets || [];
+    const when = U.formatDateShort(last.date);
+    if (type === 'cardio') {
+      const first = sets[0];
+      if (!first) return `Last (${when})`;
+      const bits = [`${first.durationMin || 0} min`];
+      if (first.distance) bits.push(`${U.round1(Number(first.distance))} ${dUnit}`);
+      if (first.note) bits.push(first.note);
+      return `Last (${when}): ${bits.join(' · ')}`;
+    }
+    if (type === 'timed') {
+      return `Last (${when}): ${sets.map(s => `${s.durationSec || 0}s`).join(', ')}`;
+    }
+    const allSameWeight = sets.length > 0 && sets.every(s => U.fmtLift(s.weight) === U.fmtLift(sets[0].weight));
+    if (allSameWeight) {
+      const w = Number(sets[0].weight) || 0;
+      const wLbl = w > 0 ? `${U.fmtLift(w)} ${unit} × ` : 'BW × ';
+      return `Last (${when}): ${wLbl}${sets.map(s => s.reps || 0).join(', ')}`;
+    }
+    return `Last (${when}): ${sets.map(s => `${Number(s.weight) > 0 ? U.fmtLift(s.weight) : 'BW'}×${s.reps || 0}`).join(', ')}`;
+  }
+
+  function isExercisePR(ex, workouts, excludeId) {
+    const pool = excludeId ? workouts.filter(w => w.id !== excludeId) : workouts;
+    const prevBest = U.getExerciseBestScore(pool, ex.name, ex.type);
+    if (prevBest <= 0) return false;
+    for (const s of ex.sets || []) {
+      if (!s.done) continue;
+      if (ex.type === 'cardio' && (Number(s.durationMin) || 0) > prevBest) return true;
+      if (ex.type === 'timed' && (Number(s.durationSec) || 0) > prevBest) return true;
+      if (ex.type === 'strength') {
+        const w = Number(s.weight) || 0;
+        const r = Number(s.reps) || 0;
+        const score = w > 0 ? U.estimate1RM(w, r) : r;
+        if (score > prevBest + 0.05) return true;
+      }
+    }
+    return false;
+  }
+
+  function computeDraftStats() {
+    let totalSets = 0;
+    let doneSets = 0;
+    let volume = 0;
+    let cardioMin = 0;
+    for (const ex of draft.exercises) {
+      for (const s of ex.sets) {
+        totalSets++;
+        if (s.done) doneSets++;
+        if (ex.type === 'cardio') cardioMin += Number(s.durationMin) || 0;
+        else if (ex.type === 'strength') volume += (Number(s.weight) || 0) * (Number(s.reps) || 0);
+      }
+    }
+    return { totalSets, doneSets, volume: Math.round(volume), cardioMin: U.round1(cardioMin) };
+  }
+
+  /* ---- Add Exercise Modal (supports all 4 libraries + custom w/ sets, weight & reps) ---- */
+  function openAddExerciseModal(split, { allowSaveToTemplate = false, onAdd }) {
+    const unit = Store.getState().settings.unit;
+    const dUnit = U.distUnit(unit);
+    let libSplit = split;
+
+    UI.openModal({
+      title: `Add exercise to ${U.SPLIT_META[split].name}`,
+      maxWidth: 540,
+      bodyHtml: `
+        <div class="stack-md">
+          ${allowSaveToTemplate ? `
+            <label style="display:flex;align-items:center;gap:9px;padding:10px 13px;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--border-hairline);font-size:var(--text-xs);font-weight:600;color:var(--ink-primary);cursor:pointer;">
+              <input type="checkbox" id="add-save-tpl" checked style="accent-color:var(--accent);width:16px;height:16px;" />
+              Also save to my default ${U.escapeHtml(U.SPLIT_META[split].name)} routine
+            </label>
+          ` : ''}
+
+          <div class="field">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+              <label class="field-label" for="lib-search" style="margin:0;">Pick from library</label>
+              <div class="segmented" style="padding:2px;" role="group" aria-label="Library category">
+                ${U.SPLIT_ORDER.map(sp => `
+                  <button type="button" style="padding:3px 9px;font-size:0.68rem;" class="${libSplit === sp ? 'is-active' : ''}" data-lib-split="${sp}">
+                    ${U.escapeHtml(sp === 'core' ? 'Core/Cardio' : U.SPLIT_META[sp].name)}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+            <input type="search" id="lib-search" class="input" placeholder="Search exercises..." />
+            <div class="exercise-library-list" id="lib-list"></div>
+          </div>
+
+          <div style="border-top:1px solid var(--border-hairline);padding-top:16px;">
+            <div class="card-kicker" style="margin-bottom:10px;">Or build a custom exercise</div>
+            <form id="custom-ex-form" class="stack-sm">
+              <div class="field">
+                <label class="field-label" for="ce-name">Exercise name</label>
+                <input type="text" id="ce-name" class="input" maxlength="60" placeholder="e.g. Pec Deck Fly, Cable Crunch, Jump Rope" required />
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label class="field-label" for="ce-muscle">Target area</label>
+                  <input type="text" id="ce-muscle" class="input" maxlength="40" placeholder="e.g. Chest, Back, Quads, Core" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ce-type">Tracking type</label>
+                  <select id="ce-type" class="select">
+                    <option value="strength" selected>Weight &amp; reps</option>
+                    <option value="timed">Timed hold (seconds)</option>
+                    <option value="cardio">Cardio (min &amp; distance)</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Dynamic starting values -->
+              <div id="ce-strength-fields" class="grid-3">
+                <div class="field">
+                  <label class="field-label" for="ce-sets">Sets</label>
+                  <input type="number" id="ce-sets" min="1" max="12" class="input tabular" value="3" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ce-weight">Weight (${U.escapeHtml(unit)})</label>
+                  <input type="number" id="ce-weight" step="0.5" min="0" class="input tabular" value="0" placeholder="0 = BW" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ce-reps">Reps</label>
+                  <input type="number" id="ce-reps" min="1" max="100" class="input tabular" value="10" />
+                </div>
+              </div>
+
+              <div id="ce-timed-fields" class="grid-2" hidden>
+                <div class="field">
+                  <label class="field-label" for="ce-tsets">Sets</label>
+                  <input type="number" id="ce-tsets" min="1" max="12" class="input tabular" value="3" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ce-sec">Seconds / hold</label>
+                  <input type="number" id="ce-sec" step="5" min="5" max="600" class="input tabular" value="60" />
+                </div>
+              </div>
+
+              <div id="ce-cardio-fields" class="grid-3" hidden>
+                <div class="field">
+                  <label class="field-label" for="ce-min">Minutes</label>
+                  <input type="number" id="ce-min" min="1" max="300" class="input tabular" value="25" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ce-dist">Distance (${U.escapeHtml(dUnit)})</label>
+                  <input type="number" id="ce-dist" step="0.1" min="0" class="input tabular" value="" placeholder="Optional" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ce-cnote">Pace / incline</label>
+                  <input type="text" id="ce-cnote" maxlength="50" class="input" placeholder="e.g. Zone 2" />
+                </div>
+              </div>
+
+              <div style="display:flex;justify-content:flex-end;margin-top:4px;">
+                <button type="submit" class="btn btn-primary btn-sm">${Icons.plus} Add custom exercise</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      `,
+      onMount(card, close) {
+        const listEl = card.querySelector('#lib-list');
+        const searchEl = card.querySelector('#lib-search');
+        const typeSel = card.querySelector('#ce-type');
+        const fStr = card.querySelector('#ce-strength-fields');
+        const fTim = card.querySelector('#ce-timed-fields');
+        const fCar = card.querySelector('#ce-cardio-fields');
+
+        function shouldSaveTpl() {
+          const cb = card.querySelector('#add-save-tpl');
+          return cb ? cb.checked : false;
+        }
+
+        function syncTypeFields() {
+          const t = typeSel.value;
+          fStr.hidden = t !== 'strength';
+          fTim.hidden = t !== 'timed';
+          fCar.hidden = t !== 'cardio';
+        }
+        typeSel.addEventListener('change', syncTypeFields);
+
+        function renderList(q = '') {
+          const query = q.trim().toLowerCase();
+          const pool = query
+            ? U.SPLIT_ORDER.flatMap(sp => (Seed.EXERCISE_LIBRARY[sp] || []).map(it => ({ ...it, fromSplit: sp })))
+            : (Seed.EXERCISE_LIBRARY[libSplit] || []).map(it => ({ ...it, fromSplit: libSplit }));
+
+          const items = pool.filter(it =>
+            !query || it.name.toLowerCase().includes(query) || it.muscle.toLowerCase().includes(query)
+          );
+
+          if (!items.length) {
+            listEl.innerHTML = `<div style="padding:12px;font-size:var(--text-xs);color:var(--ink-muted);text-align:center;">No matches — create it in the custom form below.</div>`;
+            return;
+          }
+          listEl.innerHTML = items.map((it, idx) => `
+            <button type="button" class="exercise-library-item" data-pick-idx="${idx}">
+              <div>
+                <div style="font-weight:600;color:var(--ink-primary);">${U.escapeHtml(it.name)}</div>
+                <div style="font-size:0.72rem;color:var(--ink-muted);">${U.escapeHtml(it.muscle)}${query ? ` · ${U.escapeHtml(U.SPLIT_META[it.fromSplit].name)}` : ''}</div>
+              </div>
+              <span class="badge badge-neutral" style="font-size:0.66rem;">${it.type === 'cardio' ? 'Cardio' : it.type === 'timed' ? 'Timed' : 'Weight/Reps'}</span>
+            </button>
+          `).join('');
+
+          listEl.querySelectorAll('[data-pick-idx]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const chosen = items[Number(btn.getAttribute('data-pick-idx'))];
+              const saveTpl = shouldSaveTpl();
+              close();
+              onAdd({
+                name: chosen.name,
+                muscle: chosen.muscle,
+                type: chosen.type,
+                defaultSets: chosen.type === 'cardio' ? 1 : 3,
+                defaultWeight: 0,
+                defaultReps: 10,
+                defaultSec: 60,
+                defaultMin: 25,
+                defaultDist: '',
+                defaultNote: '',
+                saveToTemplate: saveTpl,
+                isCustom: false
+              });
+            });
+          });
+        }
+
+        card.querySelectorAll('[data-lib-split]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            libSplit = btn.getAttribute('data-lib-split');
+            card.querySelectorAll('[data-lib-split]').forEach(b => b.classList.toggle('is-active', b === btn));
+            searchEl.value = '';
+            renderList('');
+          });
+        });
+
+        renderList();
+        searchEl.addEventListener('input', () => renderList(searchEl.value));
+
+        card.querySelector('#custom-ex-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const name = card.querySelector('#ce-name').value.trim();
+          const muscle = card.querySelector('#ce-muscle').value.trim() || U.SPLIT_META[split].name;
+          const type = typeSel.value;
+          if (!name) return;
+          const payload = {
+            name,
+            muscle,
+            type,
+            defaultSets: type === 'cardio' ? 1 : (type === 'timed' ? Math.max(1, Number(card.querySelector('#ce-tsets').value) || 3) : Math.max(1, Number(card.querySelector('#ce-sets').value) || 3)),
+            defaultWeight: Math.max(0, Number(card.querySelector('#ce-weight').value) || 0),
+            defaultReps: Math.max(1, Number(card.querySelector('#ce-reps').value) || 10),
+            defaultSec: Math.max(5, Number(card.querySelector('#ce-sec').value) || 60),
+            defaultMin: Math.max(1, Number(card.querySelector('#ce-min').value) || 25),
+            defaultDist: card.querySelector('#ce-dist').value === '' ? '' : Number(card.querySelector('#ce-dist').value),
+            defaultNote: card.querySelector('#ce-cnote').value.trim(),
+            saveToTemplate: shouldSaveTpl(),
+            isCustom: true
+          };
+          close();
+          onAdd(payload);
+        });
+      }
+    });
+  }
+
+  /* ---- Edit Exercise Metadata Modal (rename, muscle, tracking type) ---- */
+  function openEditExerciseModal(ex, { split, showTemplateSync = false, onSave }) {
+    UI.openModal({
+      title: 'Edit exercise',
+      maxWidth: 440,
+      bodyHtml: `
+        <form id="edit-ex-form" class="stack-sm">
+          <div class="field">
+            <label class="field-label" for="ee-name">Exercise name</label>
+            <input type="text" id="ee-name" class="input" maxlength="60" value="${U.escapeHtml(ex.name)}" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="ee-muscle">Target area</label>
+            <input type="text" id="ee-muscle" class="input" maxlength="40" value="${U.escapeHtml(ex.muscle || '')}" placeholder="e.g. Chest, Lats, Quads, Core" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="ee-type">Tracking type</label>
+            <select id="ee-type" class="select">
+              <option value="strength" ${(ex.type || 'strength') === 'strength' ? 'selected' : ''}>Weight &amp; reps</option>
+              <option value="timed" ${ex.type === 'timed' ? 'selected' : ''}>Timed hold (seconds)</option>
+              <option value="cardio" ${ex.type === 'cardio' ? 'selected' : ''}>Cardio (min &amp; distance)</option>
+            </select>
+            <span class="field-hint">Changing tracking type resets this exercise's input columns to match.</span>
+          </div>
+          ${showTemplateSync ? `
+            <label style="display:flex;align-items:center;gap:9px;margin-top:4px;font-size:var(--text-xs);font-weight:600;color:var(--ink-secondary);cursor:pointer;">
+              <input type="checkbox" id="ee-sync-tpl" checked style="accent-color:var(--accent);width:16px;height:16px;" />
+              Also update in default ${U.escapeHtml(U.SPLIT_META[split].name)} routine
+            </label>
+          ` : ''}
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="btn btn-secondary" data-modal-close>Cancel</button>
+        <button type="submit" form="edit-ex-form" class="btn btn-primary">Save changes</button>
+      `,
+      onMount(card, close) {
+        const nameInp = card.querySelector('#ee-name');
+        nameInp.focus();
+        nameInp.select();
+        card.querySelector('#edit-ex-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const name = nameInp.value.trim();
+          const muscle = card.querySelector('#ee-muscle').value.trim();
+          const type = card.querySelector('#ee-type').value;
+          const syncCb = card.querySelector('#ee-sync-tpl');
+          if (!name) return;
+          close();
+          onSave({ name, muscle, type, syncTemplate: syncCb ? syncCb.checked : false });
+        });
+      }
+    });
+  }
+
+  /* ---- Shared 4-Day Ordered Split Selector (1. Push → 2. Pull → 3. Legs → 4. Core / Cardio) ---- */
+  function renderSplitCardsHtml(activeSplit, state, { showUpNext = true, dataAttr = 'data-select-split' }) {
+    const nextSplit = U.getNextSplit(state.workouts);
+    return `
+      <div class="split-selector" role="tablist" aria-label="4-day workout order: Push, Pull, Legs, Core / Cardio">
+        ${U.SPLIT_ORDER.map((sp, idx) => {
+          const m = U.SPLIT_META[sp];
+          const isActive = activeSplit === sp;
+          const isNext = showUpNext && nextSplit === sp;
+          const tplCount = (state.templates[sp] || []).length;
+          return `
+            <button type="button" role="tab" aria-selected="${isActive}"
+              class="split-tab is-${sp} ${isActive ? 'is-active' : ''}" ${dataAttr}="${sp}">
+              <div class="split-tab-top">
+                <span class="split-tab-day">Day ${idx + 1}</span>
+                <span class="split-tab-swatch" style="background:${m.color};"></span>
+              </div>
+              <span class="split-tab-name">${U.escapeHtml(m.name)}</span>
+              <span class="split-tab-sub">${U.escapeHtml(m.subtitle)}</span>
+              <div class="split-tab-foot tabular">
+                <span>${tplCount} ${tplCount === 1 ? 'exercise' : 'exercises'}</span>
+                ${isNext ? `<span class="split-upnext-tag">Up next</span>` : ''}
+              </div>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  /* ---- Tab 1: Log Session ---- */
+  function renderLogTab(mount, state, app) {
+    const unit = state.settings.unit;
+    const dUnit = U.distUnit(unit);
+    const stats = computeDraftStats();
+    const timer = app.getTimerState();
+    const sessionElapsed = getDraftElapsedSec(draft);
+    const sessionRunning = isDraftTimerRunning(draft);
+    const isEditingPast = Boolean(draft.editingId);
+    const splitMeta = U.SPLIT_META[draft.split];
+    const dayNum = dayNumberOf(draft.split);
+
+    const restPresets = [
+      { sec: 30, label: '30s' },
+      { sec: 60, label: '1m' },
+      { sec: 180, label: '3m' }
+    ];
+
+    const container = mount.querySelector('#workouts-tab-body');
+    container.innerHTML = `
+      <div class="stack-md">
+        ${isEditingPast ? `
+          <div class="editing-banner">
+            <div>
+              <strong>Editing saved ${U.escapeHtml(splitMeta.name)} workout</strong>
+              <span style="color:var(--ink-secondary);margin-left:6px;font-size:var(--text-xs);">(${U.escapeHtml(U.formatDateMedium(draft.date))}) — add/delete exercises or adjust any weight &amp; reps.</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-edit">Cancel edit</button>
+          </div>
+        ` : ''}
+
+        <!-- Ordered 4-Day Split Selector: 1. Push → 2. Pull → 3. Legs → 4. Core / Cardio -->
+        ${renderSplitCardsHtml(draft.split, state, { showUpNext: !isEditingPast, dataAttr: 'data-select-split' })}
+
+        <!-- Session Date, Live Workout Timer & Quiet Rest Timer -->
+        <div class="timer-bar">
+          <div class="timer-group" style="gap:14px;">
+            <label style="display:inline-flex;align-items:center;gap:7px;font-size:var(--text-xs);font-weight:600;color:var(--ink-secondary);">
+              Date
+              <input type="date" id="wk-date" class="input" style="width:auto;padding:6px 10px;font-size:var(--text-xs);" value="${U.escapeHtml(draft.date)}" />
+            </label>
+
+            <span class="timer-divider" aria-hidden="true"></span>
+
+            <div class="timer-group" role="group" aria-label="Workout timer">
+              <span style="display:inline-flex;align-items:center;gap:6px;font-size:var(--text-xs);color:var(--ink-muted);font-weight:600;">
+                ${sessionRunning ? '<span class="session-live-dot" aria-hidden="true"></span>' : Icons.clock}
+                Workout
+              </span>
+              <span class="timer-display tabular ${sessionRunning ? 'is-session-running' : ''}" id="wk-session-timer-display">
+                ${U.formatElapsed(sessionElapsed)}
+              </span>
+              ${sessionRunning ? `
+                <button type="button" class="btn btn-danger-soft btn-sm" id="btn-session-end">End</button>
+              ` : sessionElapsed > 0 ? `
+                <button type="button" class="btn btn-olive-soft btn-sm" id="btn-session-start">Resume</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-session-reset">Reset</button>
+              ` : `
+                <button type="button" class="btn btn-olive-soft btn-sm" id="btn-session-start">Start</button>
+              `}
+            </div>
+          </div>
+
+          <div class="timer-group" role="group" aria-label="Rest timer">
+            <span style="display:inline-flex;align-items:center;gap:5px;font-size:var(--text-xs);color:var(--ink-muted);font-weight:600;">
+              ${Icons.clock} Rest
+            </span>
+            <span class="timer-display tabular ${timer.running ? 'is-running' : ''}" id="wk-timer-display">
+              ${U.formatDuration(timer.remainingSec)}
+            </span>
+            <div class="timer-presets">
+              ${restPresets.map(p => `
+                <button type="button" class="btn btn-secondary btn-sm" data-timer-start="${p.sec}">${p.label}</button>
+              `).join('')}
+              ${timer.remainingSec > 0 ? `<button type="button" class="btn btn-ghost btn-sm" data-timer-stop>Clear</button>` : ''}
+            </div>
+          </div>
+        </div>
+
+        <!-- Above-the-fold Quick Action Toolbar -->
+        <div class="session-toolbar">
+          <div class="session-toolbar-left">
+            <h2 class="session-toolbar-title">Day ${dayNum} · ${U.escapeHtml(splitMeta.name)}</h2>
+            <span class="session-toolbar-meta tabular" id="wk-toolbar-meta">
+              ${draft.exercises.length} ${draft.exercises.length === 1 ? 'exercise' : 'exercises'} · ${stats.totalSets} ${stats.totalSets === 1 ? 'set' : 'sets'}
+            </span>
+          </div>
+          <div class="session-toolbar-actions">
+            ${!isEditingPast ? `
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-save-as-default" title="Save these exercises, sets, weights &amp; reps as your default ${U.escapeHtml(splitMeta.name)} routine">
+                ${Icons.sliders} Save as default
+              </button>
+            ` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-add-ex-top">
+              ${Icons.plus} Add exercise
+            </button>
+          </div>
+        </div>
+
+        <!-- Exercises List -->
+        <div class="stack-sm" id="draft-exercises">
+          ${draft.exercises.length === 0 ? `
+            <div class="card empty-state">
+              <div class="empty-state-icon">${Icons.dumbbell}</div>
+              <div style="font-weight:600;color:var(--ink-primary);">No exercises in this ${U.escapeHtml(splitMeta.name)} workout yet</div>
+              <div style="font-size:var(--text-xs);color:var(--ink-muted);">Add exercises from the library or create your own custom movements.</div>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-add-ex-empty" style="margin-top:4px;">${Icons.plus} Add exercise</button>
+            </div>
+          ` : draft.exercises.map((ex, exIdx) => {
+            const last = U.getLastExerciseLog(state.workouts, ex.name, draft.editingId);
+            const isPr = isExercisePR(ex, state.workouts, draft.editingId);
+            const rowClass = ex.type === 'cardio' ? 'is-cardio' : ex.type === 'timed' ? 'is-timed' : '';
+            return `
+              <article class="exercise-card" data-ex-idx="${exIdx}">
+                <div class="exercise-card-head">
+                  <div>
+                    <h3 class="exercise-name">
+                      ${U.escapeHtml(ex.name)}
+                      ${ex.muscle ? `<span class="badge badge-neutral" style="font-weight:500;font-size:0.68rem;">${U.escapeHtml(ex.muscle)}</span>` : ''}
+                      <span class="badge badge-honey pr-pill" style="${isPr ? '' : 'display:none;'}font-size:0.68rem;">${Icons.star} New PR</span>
+                    </h3>
+                    <div class="exercise-last tabular">${U.escapeHtml(formatLastSummary(last, ex.type, unit))}</div>
+                  </div>
+                  <div class="exercise-card-actions">
+                    <button type="button" class="btn-icon" data-move-ex-up="${exIdx}" ${exIdx === 0 ? 'disabled' : ''} aria-label="Move ${U.escapeHtml(ex.name)} up" title="Move up">↑</button>
+                    <button type="button" class="btn-icon" data-move-ex-down="${exIdx}" ${exIdx === draft.exercises.length - 1 ? 'disabled' : ''} aria-label="Move ${U.escapeHtml(ex.name)} down" title="Move down">↓</button>
+                    <button type="button" class="btn-icon" data-edit-ex="${exIdx}" aria-label="Edit ${U.escapeHtml(ex.name)}" title="Rename or change type">${Icons.edit}</button>
+                    <button type="button" class="btn-icon is-danger" data-remove-ex="${exIdx}" aria-label="Delete ${U.escapeHtml(ex.name)}" title="Delete exercise">${Icons.trash}</button>
+                  </div>
+                </div>
+
+                <div class="set-grid">
+                  <div class="set-row set-row-header ${rowClass}">
+                    <span>Set</span>
+                    ${ex.type === 'cardio' ? `
+                      <span style="text-align:center;">Minutes</span>
+                      <span style="text-align:center;">Distance (${U.escapeHtml(dUnit)})</span>
+                      <span class="cardio-note-col">Incline / Pace</span>
+                    ` : ex.type === 'timed' ? `
+                      <span style="text-align:center;">Seconds</span>
+                      <span>Note</span>
+                    ` : `
+                      <span style="text-align:center;">Weight (${U.escapeHtml(unit)})</span>
+                      <span style="text-align:center;">Reps</span>
+                    `}
+                    <span style="text-align:center;">Done</span>
+                    <span></span>
+                  </div>
+
+                  ${ex.sets.map((s, sIdx) => `
+                    <div class="set-row ${rowClass} ${s.done ? 'is-done' : ''}" data-set-row="${exIdx}:${sIdx}">
+                      <span class="set-num tabular">${sIdx + 1}</span>
+                      ${ex.type === 'cardio' ? `
+                        <input type="number" step="1" min="0" class="set-input tabular" data-field="durationMin" data-pos="${exIdx}:${sIdx}" value="${s.durationMin ?? ''}" placeholder="30" aria-label="Minutes" />
+                        <input type="number" step="0.1" min="0" class="set-input tabular" data-field="distance" data-pos="${exIdx}:${sIdx}" value="${s.distance !== '' && s.distance !== undefined ? U.round1(Number(s.distance)) : ''}" placeholder="1.5" aria-label="Distance" />
+                        <input type="text" class="set-input is-text cardio-note-col" data-field="note" data-pos="${exIdx}:${sIdx}" value="${U.escapeHtml(s.note || '')}" placeholder="e.g. 10% incline" aria-label="Cardio note" />
+                      ` : ex.type === 'timed' ? `
+                        <input type="number" step="5" min="0" class="set-input tabular" data-field="durationSec" data-pos="${exIdx}:${sIdx}" value="${s.durationSec ?? ''}" placeholder="60" aria-label="Seconds" />
+                        <input type="text" class="set-input is-text" data-field="note" data-pos="${exIdx}:${sIdx}" value="${U.escapeHtml(s.note || '')}" placeholder="Optional note" aria-label="Hold note" />
+                      ` : `
+                        <input type="number" step="0.5" min="0" class="set-input tabular" data-field="weight" data-pos="${exIdx}:${sIdx}" value="${s.weight !== '' && s.weight !== undefined ? U.fmtLift(s.weight) : ''}" placeholder="0 = BW" aria-label="Weight" />
+                        <input type="number" step="1" min="0" class="set-input tabular" data-field="reps" data-pos="${exIdx}:${sIdx}" value="${s.reps ?? ''}" placeholder="10" aria-label="Reps" />
+                      `}
+                      <button type="button" class="set-check ${s.done ? 'is-checked' : ''}" data-toggle-done="${exIdx}:${sIdx}" aria-label="Mark set ${sIdx + 1} complete" aria-pressed="${Boolean(s.done)}">
+                        ${Icons.check}
+                      </button>
+                      <button type="button" class="btn-icon" style="width:28px;height:28px;" data-del-set="${exIdx}:${sIdx}" aria-label="Remove set">${Icons.x}</button>
+                    </div>
+                  `).join('')}
+                </div>
+
+                <div class="exercise-card-foot">
+                  <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-ghost btn-sm" data-add-set="${exIdx}">${Icons.plus} Add set</button>
+                    ${ex.sets.length >= 2 ? `
+                      <button type="button" class="btn btn-ghost btn-sm" style="color:var(--ink-muted);font-weight:500;" data-match-set1="${exIdx}" title="Copy set 1 values to every set below">
+                        Match all to set 1
+                      </button>
+                    ` : ''}
+                  </div>
+                  ${ex.type === 'strength' ? `<span style="font-size:0.7rem;color:var(--ink-faint);">0 = bodyweight</span>` : '<span></span>'}
+                </div>
+              </article>
+            `;
+          }).join('')}
+        </div>
+
+        <!-- Session Footer -->
+        <section class="card card-compact stack-sm">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-add-ex">${Icons.plus} Add exercise</button>
+            ${!isEditingPast ? `<button type="button" class="btn btn-ghost btn-sm" id="btn-reset-draft">${Icons.refresh} Reload default routine</button>` : ''}
+          </div>
+          <div class="field">
+            <label class="field-label" for="wk-note">Session note (optional)</label>
+            <input type="text" id="wk-note" class="input" maxlength="140" placeholder="How did energy, recovery, and form feel today?" value="${U.escapeHtml(draft.note || '')}" />
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border-hairline);">
+            <div style="font-size:var(--text-sm);color:var(--ink-secondary);" class="tabular" id="wk-live-summary">
+              <strong>${stats.doneSets}/${stats.totalSets}</strong> sets checked
+              ${stats.volume > 0 ? ` · <strong>${U.fmtNumber(stats.volume)}</strong> ${U.escapeHtml(unit)} volume` : ''}
+              ${stats.cardioMin > 0 ? ` · <strong>${stats.cardioMin}</strong> min cardio` : ''}
+            </div>
+            <div style="display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              ${isEditingPast ? `<button type="button" class="btn btn-secondary" id="btn-cancel-edit-foot">Cancel</button>` : ''}
+              <button type="button" class="btn btn-primary" id="btn-save-workout">
+                ${Icons.check} ${isEditingPast ? `Update ${U.escapeHtml(splitMeta.name)} session` : `Finish & save ${U.escapeHtml(splitMeta.name)}`}
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+    `;
+
+    function updateSummaryAndPR(exIdx) {
+      const st = computeDraftStats();
+      const sumEl = container.querySelector('#wk-live-summary');
+      if (sumEl) {
+        sumEl.innerHTML = `
+          <strong>${st.doneSets}/${st.totalSets}</strong> sets checked
+          ${st.volume > 0 ? ` · <strong>${U.fmtNumber(st.volume)}</strong> ${U.escapeHtml(unit)} volume` : ''}
+          ${st.cardioMin > 0 ? ` · <strong>${st.cardioMin}</strong> min cardio` : ''}
+        `;
+      }
+      if (exIdx !== undefined) {
+        const card = container.querySelector(`[data-ex-idx="${exIdx}"]`);
+        const pill = card && card.querySelector('.pr-pill');
+        if (pill) {
+          pill.style.display = isExercisePR(draft.exercises[exIdx], state.workouts, draft.editingId) ? '' : 'none';
+        }
+      }
+    }
+
+    // Cancel edit of past session
+    const cancelEdit = () => {
+      draft = buildDraftFromSplit(U.getNextSplit(Store.getState().workouts));
+      Store.saveDraft(null);
+      app.syncSessionTimerUI();
+      activeTab = 'history';
+      render(mount, app);
+    };
+    const cancelTop = container.querySelector('#btn-cancel-edit');
+    const cancelFoot = container.querySelector('#btn-cancel-edit-foot');
+    if (cancelTop) cancelTop.addEventListener('click', cancelEdit);
+    if (cancelFoot) cancelFoot.addEventListener('click', cancelEdit);
+
+    // Split switch (Day 1 Push → Day 2 Pull → Day 3 Legs → Day 4 Core / Cardio)
+    container.querySelectorAll('[data-select-split]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sp = btn.getAttribute('data-select-split');
+        if (sp === draft.split) return;
+        if (isEditingPast) {
+          draft.split = sp;
+          Store.saveDraft(draft);
+          renderLogTab(mount, Store.getState(), app);
+          return;
+        }
+        const anyChecked = draft.exercises.some(ex => ex.sets.some(s => s.done));
+        const apply = () => {
+          const carryElapsed = anyChecked ? 0 : (draft.timerElapsedSec || 0);
+          const carryStarted = anyChecked ? null : (draft.timerStartedAt || null);
+          draft = buildDraftFromSplit(sp);
+          draft.timerElapsedSec = carryElapsed;
+          draft.timerStartedAt = carryStarted;
+          Store.saveDraft(draft);
+          app.syncSessionTimerUI();
+          renderLogTab(mount, Store.getState(), app);
+        };
+        if (anyChecked) {
+          UI.confirmDialog({
+            title: `Switch to ${U.SPLIT_META[sp].name}?`,
+            message: `You have checked sets in your current ${splitMeta.name} draft. Switching will load your ${U.SPLIT_META[sp].name} workout instead.`,
+            confirmLabel: `Switch to ${U.SPLIT_META[sp].name}`,
+            onConfirm: apply
+          });
+        } else {
+          apply();
+        }
+      });
+    });
+
+    // Save current layout & weights/reps as default routine
+    const saveDefaultBtn = container.querySelector('#btn-save-as-default');
+    if (saveDefaultBtn) {
+      saveDefaultBtn.addEventListener('click', () => {
+        const nextTpl = draft.exercises.map(templateItemFromDraftExercise);
+        Store.updateTemplate(draft.split, nextTpl);
+        UI.toast(`Saved as your default ${splitMeta.name} routine`);
+      });
+    }
+
+    // Meta inputs
+    container.querySelector('#wk-date').addEventListener('change', e => {
+      draft.date = e.target.value || U.todayKey();
+      Store.saveDraft(draft);
+    });
+    container.querySelector('#wk-note').addEventListener('input', e => {
+      draft.note = e.target.value;
+      Store.saveDraft(draft);
+    });
+
+    // Live Workout Timer controls (Start / End / Resume / Reset)
+    const startSessionBtn = container.querySelector('#btn-session-start');
+    if (startSessionBtn) {
+      startSessionBtn.addEventListener('click', () => {
+        const wasPaused = (draft.timerElapsedSec || 0) > 0;
+        draft.timerStartedAt = Date.now();
+        Store.saveDraft(draft);
+        app.syncSessionTimerUI();
+        renderLogTab(mount, Store.getState(), app);
+        UI.toast(wasPaused ? 'Workout timer resumed' : 'Workout timer started', 'clock');
+      });
+    }
+    const endSessionBtn = container.querySelector('#btn-session-end');
+    if (endSessionBtn) {
+      endSessionBtn.addEventListener('click', () => {
+        const total = getDraftElapsedSec(draft);
+        draft.timerElapsedSec = total;
+        draft.timerStartedAt = null;
+        Store.saveDraft(draft);
+        app.syncSessionTimerUI();
+        renderLogTab(mount, Store.getState(), app);
+        UI.toast(`Workout timer ended at ${U.formatElapsed(total)}`, 'clock');
+      });
+    }
+    const resetSessionBtn = container.querySelector('#btn-session-reset');
+    if (resetSessionBtn) {
+      resetSessionBtn.addEventListener('click', () => {
+        draft.timerElapsedSec = 0;
+        draft.timerStartedAt = null;
+        Store.saveDraft(draft);
+        app.syncSessionTimerUI();
+        renderLogTab(mount, Store.getState(), app);
+      });
+    }
+
+    // Timer controls
+    container.querySelectorAll('[data-timer-start]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        app.startTimer(Number(btn.getAttribute('data-timer-start')));
+        renderLogTab(mount, Store.getState(), app);
+      });
+    });
+    const stopTimerBtn = container.querySelector('[data-timer-stop]');
+    if (stopTimerBtn) {
+      stopTimerBtn.addEventListener('click', () => {
+        app.stopTimer();
+        renderLogTab(mount, Store.getState(), app);
+      });
+    }
+
+    // Live set inputs (update in-place to preserve typing focus)
+    container.querySelectorAll('[data-field]').forEach(inp => {
+      inp.addEventListener('input', () => {
+        const [exIdx, sIdx] = inp.getAttribute('data-pos').split(':').map(Number);
+        const field = inp.getAttribute('data-field');
+        const setObj = draft.exercises[exIdx].sets[sIdx];
+        if (field === 'note') setObj.note = inp.value;
+        else setObj[field] = inp.value === '' ? '' : Number(inp.value);
+        Store.saveDraft(draft);
+        updateSummaryAndPR(exIdx);
+      });
+    });
+
+    // Check / uncheck set in-place
+    container.querySelectorAll('[data-toggle-done]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const [exIdx, sIdx] = btn.getAttribute('data-toggle-done').split(':').map(Number);
+        const setObj = draft.exercises[exIdx].sets[sIdx];
+        setObj.done = !setObj.done;
+        Store.saveDraft(draft);
+        btn.classList.toggle('is-checked', setObj.done);
+        btn.setAttribute('aria-pressed', String(setObj.done));
+        const row = container.querySelector(`[data-set-row="${exIdx}:${sIdx}"]`);
+        if (row) row.classList.toggle('is-done', setObj.done);
+        updateSummaryAndPR(exIdx);
+      });
+    });
+
+    // Reorder exercises
+    container.querySelectorAll('[data-move-ex-up]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const i = Number(btn.getAttribute('data-move-ex-up'));
+        if (i <= 0) return;
+        [draft.exercises[i - 1], draft.exercises[i]] = [draft.exercises[i], draft.exercises[i - 1]];
+        Store.saveDraft(draft);
+        renderLogTab(mount, Store.getState(), app);
+      });
+    });
+
+    container.querySelectorAll('[data-move-ex-down]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const i = Number(btn.getAttribute('data-move-ex-down'));
+        if (i >= draft.exercises.length - 1) return;
+        [draft.exercises[i], draft.exercises[i + 1]] = [draft.exercises[i + 1], draft.exercises[i]];
+        Store.saveDraft(draft);
+        renderLogTab(mount, Store.getState(), app);
+      });
+    });
+
+    // Edit exercise (rename / target / type)
+    container.querySelectorAll('[data-edit-ex]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const i = Number(btn.getAttribute('data-edit-ex'));
+        const ex = draft.exercises[i];
+        const prevName = ex.name.trim().toLowerCase();
+        const curTpl = Store.getState().templates[draft.split] || [];
+        const tplIdx = curTpl.findIndex(t => t.name.trim().toLowerCase() === prevName);
+
+        openEditExerciseModal(ex, {
+          split: draft.split,
+          showTemplateSync: !isEditingPast && tplIdx >= 0,
+          onSave({ name, muscle, type, syncTemplate }) {
+            const typeChanged = type !== (ex.type || 'strength');
+            ex.name = name;
+            ex.muscle = muscle;
+            ex.type = type;
+            if (typeChanged) {
+              ex.sets = convertSetsForType(ex.sets, type);
+            }
+            Store.saveDraft(draft);
+            if (syncTemplate && tplIdx >= 0) {
+              const nextTpl = [...(Store.getState().templates[draft.split] || [])];
+              nextTpl[tplIdx] = templateItemFromDraftExercise(ex);
+              Store.updateTemplate(draft.split, nextTpl);
+            } else {
+              renderLogTab(mount, Store.getState(), app);
+            }
+            UI.toast(`Updated ${name}`);
+          }
+        });
+      });
+    });
+
+    // Delete exercise (smart option to also remove from default routine)
+    container.querySelectorAll('[data-remove-ex]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const exIdx = Number(btn.getAttribute('data-remove-ex'));
+        const ex = draft.exercises[exIdx];
+        if (!ex) return;
+        const tpl = Store.getState().templates[draft.split] || [];
+        const inTemplate = !isEditingPast && tpl.some(t => t.name.trim().toLowerCase() === ex.name.trim().toLowerCase());
+
+        if (inTemplate) {
+          UI.openModal({
+            title: `Remove ${ex.name}?`,
+            bodyHtml: `<p style="font-size:var(--text-sm);color:var(--ink-secondary);line-height:1.6;">Remove this exercise just from today's session, or also remove it from your default <strong>${U.escapeHtml(splitMeta.name)}</strong> routine?</p>`,
+            footerHtml: `
+              <button type="button" class="btn btn-secondary" data-modal-close>Cancel</button>
+              <button type="button" class="btn btn-secondary" data-rm-once>Just today</button>
+              <button type="button" class="btn btn-danger-soft" data-rm-both>Today &amp; routine</button>
+            `,
+            onMount(card, close) {
+              card.querySelector('[data-rm-once]').addEventListener('click', () => {
+                draft.exercises.splice(exIdx, 1);
+                Store.saveDraft(draft);
+                close();
+                renderLogTab(mount, Store.getState(), app);
+                UI.toast(`Removed ${ex.name} from this session`, 'trash');
+              });
+              card.querySelector('[data-rm-both]').addEventListener('click', () => {
+                const target = ex.name.trim().toLowerCase();
+                draft.exercises.splice(exIdx, 1);
+                Store.saveDraft(draft);
+                close();
+                const nextTpl = (Store.getState().templates[draft.split] || []).filter(t => t.name.trim().toLowerCase() !== target);
+                Store.updateTemplate(draft.split, nextTpl);
+                UI.toast(`Removed ${ex.name} from ${splitMeta.name} routine`, 'trash');
+              });
+            }
+          });
+        } else {
+          draft.exercises.splice(exIdx, 1);
+          Store.saveDraft(draft);
+          renderLogTab(mount, Store.getState(), app);
+          UI.toast(`Removed ${ex.name}`, 'trash');
+        }
+      });
+    });
+
+    // Add / match / delete set
+    container.querySelectorAll('[data-add-set]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const exIdx = Number(btn.getAttribute('data-add-set'));
+        const ex = draft.exercises[exIdx];
+        const prev = ex.sets[ex.sets.length - 1];
+        if (ex.type === 'cardio') {
+          ex.sets.push(prev ? { ...prev, done: false } : { durationMin: 20, distance: '', note: '', done: false });
+        } else if (ex.type === 'timed') {
+          ex.sets.push(prev ? { ...prev, done: false } : { durationSec: 60, note: '', done: false });
+        } else {
+          ex.sets.push(prev ? { ...prev, done: false } : { weight: 0, reps: 10, done: false });
+        }
+        Store.saveDraft(draft);
+        renderLogTab(mount, Store.getState(), app);
+      });
+    });
+
+    container.querySelectorAll('[data-match-set1]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const exIdx = Number(btn.getAttribute('data-match-set1'));
+        const ex = draft.exercises[exIdx];
+        if (!ex || ex.sets.length < 2) return;
+        const first = ex.sets[0];
+        ex.sets = ex.sets.map((s, idx) => idx === 0 ? s : { ...first, done: s.done });
+        Store.saveDraft(draft);
+        renderLogTab(mount, Store.getState(), app);
+        UI.toast(`Applied set 1 values across all ${ex.sets.length} sets`);
+      });
+    });
+
+    container.querySelectorAll('[data-del-set]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const [exIdx, sIdx] = btn.getAttribute('data-del-set').split(':').map(Number);
+        if (draft.exercises[exIdx].sets.length <= 1) {
+          draft.exercises.splice(exIdx, 1);
+        } else {
+          draft.exercises[exIdx].sets.splice(sIdx, 1);
+        }
+        Store.saveDraft(draft);
+        renderLogTab(mount, Store.getState(), app);
+      });
+    });
+
+    // Add exercise handlers (top toolbar, empty state, bottom card)
+    const addExHandler = () => {
+      openAddExerciseModal(draft.split, {
+        allowSaveToTemplate: !isEditingPast,
+        onAdd(chosen) {
+          const curState = Store.getState();
+          const last = !chosen.isCustom ? U.getLastExerciseLog(curState.workouts, chosen.name) : null;
+          let sets;
+          if (last && last.exercise.sets.length && (last.exercise.type || 'strength') === chosen.type) {
+            sets = last.exercise.sets.map(s => ({ ...s, done: false }));
+          } else {
+            sets = makeSetsFromTemplateItem(chosen);
+          }
+          const newEx = { name: chosen.name, muscle: chosen.muscle, type: chosen.type, sets };
+          draft.exercises.push(newEx);
+          Store.saveDraft(draft);
+
+          if (chosen.saveToTemplate && !isEditingPast) {
+            const curTpl = curState.templates[draft.split] || [];
+            const exists = curTpl.some(t => t.name.trim().toLowerCase() === chosen.name.trim().toLowerCase());
+            if (!exists) {
+              Store.updateTemplate(draft.split, [...curTpl, templateItemFromDraftExercise(newEx)]);
+              UI.toast(`Added ${chosen.name} & saved to ${splitMeta.name} routine`);
+              return;
+            }
+          }
+          renderLogTab(mount, Store.getState(), app);
+          UI.toast(`Added ${chosen.name}`);
+        }
+      });
+    };
+    container.querySelector('#btn-add-ex-top').addEventListener('click', addExHandler);
+    container.querySelector('#btn-add-ex').addEventListener('click', addExHandler);
+    const emptyBtn = container.querySelector('#btn-add-ex-empty');
+    if (emptyBtn) emptyBtn.addEventListener('click', addExHandler);
+
+    const resetBtn = container.querySelector('#btn-reset-draft');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        const prevElapsed = draft.timerElapsedSec || 0;
+        const prevStarted = draft.timerStartedAt || null;
+        draft = buildDraftFromSplit(draft.split);
+        draft.timerElapsedSec = prevElapsed;
+        draft.timerStartedAt = prevStarted;
+        Store.saveDraft(draft);
+        renderLogTab(mount, Store.getState(), app);
+        UI.toast(`Reloaded ${splitMeta.name} routine`, 'refresh');
+      });
+    }
+
+    // Save / Update workout session
+    container.querySelector('#btn-save-workout').addEventListener('click', () => {
+      if (!draft.exercises.length) {
+        UI.toast('Add at least one exercise before saving.', 'x');
+        return;
+      }
+      const saveExercises = (onlyChecked) => {
+        const cleaned = draft.exercises.map(ex => ({
+          ...ex,
+          sets: (onlyChecked ? ex.sets.filter(s => s.done) : ex.sets).map(s => ({ ...s, done: true }))
+        })).filter(ex => ex.sets.length > 0);
+
+        if (!cleaned.length) {
+          UI.toast('No sets to save.', 'x');
+          return;
+        }
+        const savedSplit = draft.split;
+        const wasEditing = Boolean(draft.editingId);
+        const recordId = draft.editingId || U.uid('wk');
+        const elapsedSec = getDraftElapsedSec(draft);
+        const recordedMin = elapsedSec > 0 ? Math.max(1, Math.round(elapsedSec / 60)) : 0;
+        const payload = {
+          id: recordId,
+          date: draft.date,
+          split: savedSplit,
+          durationMin: recordedMin,
+          note: draft.note,
+          createdAt: draft.editingCreatedAt || Date.now(),
+          exercises: cleaned
+        };
+        app.stopTimer();
+        draft = null;
+        Store.saveDraft(null);
+        app.syncSessionTimerUI();
+        expandedSessionIds.add(recordId);
+        activeTab = 'history';
+        if (window.location.hash.includes('?')) {
+          history.replaceState(null, '', '#/workouts');
+        }
+        Store.addWorkout(payload);
+        if (wasEditing) {
+          UI.toast(`Updated ${U.SPLIT_META[savedSplit].name} session`);
+        } else {
+          const nextSp = U.getNextSplit(Store.getState().workouts);
+          UI.toast(`${U.SPLIT_META[savedSplit].name} session saved! Up next: ${U.SPLIT_META[nextSp].name}`);
+        }
+      };
+
+      const totalSets = draft.exercises.reduce((s, ex) => s + ex.sets.length, 0);
+      const doneSets = draft.exercises.reduce((s, ex) => s + ex.sets.filter(x => x.done).length, 0);
+
+      if (!isEditingPast && doneSets > 0 && doneSets < totalSets) {
+        UI.openModal({
+          title: 'Save workout session',
+          bodyHtml: `<p style="font-size:var(--text-sm);color:var(--ink-secondary);line-height:1.6;">You checked <strong>${doneSets} of ${totalSets}</strong> sets. Would you like to save only your checked sets, or mark all sets complete and save them?</p>`,
+          footerHtml: `
+            <button type="button" class="btn btn-secondary" data-modal-close>Keep editing</button>
+            <button type="button" class="btn btn-secondary" data-save-checked>Checked only (${doneSets})</button>
+            <button type="button" class="btn btn-primary" data-save-all>Save all (${totalSets})</button>
+          `,
+          onMount(card, close) {
+            card.querySelector('[data-save-checked]').addEventListener('click', () => { close(); saveExercises(true); });
+            card.querySelector('[data-save-all]').addEventListener('click', () => { close(); saveExercises(false); });
+          }
+        });
+      } else {
+        saveExercises(false);
+      }
+    });
+  }
+
+  /* ---- Tab 2: Edit Routines (Full Default Weight, Reps, Sets & Exercise Customizer) ---- */
+  function renderRoutinesTab(mount, state, app) {
+    const unit = state.settings.unit;
+    const dUnit = U.distUnit(unit);
+    const list = state.templates[templateSplit] || [];
+    const meta = U.SPLIT_META[templateSplit];
+    const dayNum = dayNumberOf(templateSplit);
+    const totalSets = list.reduce((s, ex) => s + (Number(ex.defaultSets) || (ex.type === 'cardio' ? 1 : 3)), 0);
+
+    const container = mount.querySelector('#workouts-tab-body');
+    container.innerHTML = `
+      <div class="stack-md">
+        <!-- Exact Same Ordered 4-Day Split Cards: 1. Push → 2. Pull → 3. Legs → 4. Core / Cardio -->
+        ${renderSplitCardsHtml(templateSplit, state, { showUpNext: false, dataAttr: 'data-tsplit' })}
+
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Day ${dayNum} · ${U.escapeHtml(meta.name)} routine</h2>
+              <div id="routine-meta-count" style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:3px;" class="tabular">
+                ${list.length} ${list.length === 1 ? 'exercise' : 'exercises'} · ${totalSets} target ${totalSets === 1 ? 'set' : 'sets'} · Changes save automatically and load into Log session.
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-add-tpl-ex">${Icons.plus} Add exercise</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-start-from-tpl">Log ${U.escapeHtml(meta.name)} ${Icons.arrowRight}</button>
+            </div>
+          </div>
+
+          ${list.length === 0 ? `
+            <div class="empty-state" style="padding:34px 16px;">
+              <div class="empty-state-icon">${Icons.dumbbell}</div>
+              <div style="font-weight:600;color:var(--ink-primary);">No exercises in your ${U.escapeHtml(meta.name)} routine</div>
+              <div style="font-size:var(--text-xs);">Click Add exercise above to build out Day ${dayNum}.</div>
+            </div>
+          ` : `
+            <div class="stack-xs">
+              ${list.map((ex, i) => {
+                const t = ex.type || 'strength';
+                return `
+                  <div class="routine-row" data-tpl-row="${i}">
+                    <div class="routine-row-info">
+                      <div style="font-weight:650;font-size:var(--text-sm);color:var(--ink-primary);">${U.escapeHtml(ex.name)}</div>
+                      <div style="font-size:0.72rem;color:var(--ink-muted);margin-top:2px;">
+                        ${U.escapeHtml(ex.muscle || meta.name)} · ${t === 'cardio' ? 'Cardio' : t === 'timed' ? 'Timed hold' : 'Weight & reps'}
+                        ${Array.isArray(ex.defaultSetList) && ex.defaultSetList.length > 1 ? ' · <span style="color:var(--accent);">Custom per-set</span>' : ''}
+                      </div>
+                    </div>
+
+                    <div class="routine-row-fields">
+                      ${t === 'cardio' ? `
+                        <label class="routine-mini-field">
+                          <span>Minutes</span>
+                          <input type="number" min="1" max="300" class="input tabular" data-tpl-field="defaultMin" data-tpl-idx="${i}" value="${ex.defaultMin ?? 25}" />
+                        </label>
+                        <label class="routine-mini-field">
+                          <span>Dist (${U.escapeHtml(dUnit)})</span>
+                          <input type="number" step="0.1" min="0" class="input tabular" data-tpl-field="defaultDist" data-tpl-idx="${i}" value="${ex.defaultDist !== '' && ex.defaultDist !== undefined ? U.round1(Number(ex.defaultDist)) : ''}" placeholder="—" />
+                        </label>
+                        <label class="routine-mini-field">
+                          <span>Pace / Incline</span>
+                          <input type="text" maxlength="50" class="input is-wide" data-tpl-field="defaultNote" data-tpl-idx="${i}" value="${U.escapeHtml(ex.defaultNote || '')}" placeholder="Optional" />
+                        </label>
+                      ` : t === 'timed' ? `
+                        <label class="routine-mini-field">
+                          <span>Sets</span>
+                          <input type="number" min="1" max="12" class="input is-narrow tabular" data-tpl-field="defaultSets" data-tpl-idx="${i}" value="${ex.defaultSets ?? 3}" />
+                        </label>
+                        <label class="routine-mini-field">
+                          <span>Seconds</span>
+                          <input type="number" step="5" min="5" max="600" class="input tabular" data-tpl-field="defaultSec" data-tpl-idx="${i}" value="${ex.defaultSec ?? 60}" />
+                        </label>
+                      ` : `
+                        <label class="routine-mini-field">
+                          <span>Sets</span>
+                          <input type="number" min="1" max="12" class="input is-narrow tabular" data-tpl-field="defaultSets" data-tpl-idx="${i}" value="${ex.defaultSets ?? 3}" />
+                        </label>
+                        <label class="routine-mini-field">
+                          <span>Weight (${U.escapeHtml(unit)})</span>
+                          <input type="number" step="0.5" min="0" class="input tabular" data-tpl-field="defaultWeight" data-tpl-idx="${i}" value="${ex.defaultWeight !== '' && ex.defaultWeight !== undefined ? U.fmtLift(ex.defaultWeight) : 0}" placeholder="0" />
+                        </label>
+                        <label class="routine-mini-field">
+                          <span>Reps</span>
+                          <input type="number" min="1" max="100" class="input is-narrow tabular" data-tpl-field="defaultReps" data-tpl-idx="${i}" value="${ex.defaultReps ?? 10}" />
+                        </label>
+                      `}
+                    </div>
+
+                    <div class="exercise-card-actions routine-row-actions">
+                      <button type="button" class="btn-icon" data-tpl-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move up" title="Move up">↑</button>
+                      <button type="button" class="btn-icon" data-tpl-down="${i}" ${i === list.length - 1 ? 'disabled' : ''} aria-label="Move down" title="Move down">↓</button>
+                      <button type="button" class="btn-icon" data-tpl-edit="${i}" aria-label="Edit ${U.escapeHtml(ex.name)}" title="Rename or change type">${Icons.edit}</button>
+                      <button type="button" class="btn-icon is-danger" data-tpl-del="${i}" aria-label="Delete ${U.escapeHtml(ex.name)}" title="Delete exercise">${Icons.trash}</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `}
+
+          <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border-hairline);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <span style="font-size:0.72rem;color:var(--ink-muted);">Enter <strong>0</strong> weight for bodyweight movements (e.g. Pull-Ups, Hanging Knee Raises).</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-tpls">${Icons.refresh} Restore all defaults</button>
+          </div>
+        </section>
+      </div>
+    `;
+
+    // Switch split card (Push / Pull / Legs / Core / Cardio)
+    container.querySelectorAll('[data-tsplit]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        templateSplit = btn.getAttribute('data-tsplit');
+        renderRoutinesTab(mount, Store.getState(), app);
+      });
+    });
+
+    // Silent inline editing for Sets, Weight, Reps, Seconds, Minutes, Distance, Note (no focus loss!)
+    container.querySelectorAll('[data-tpl-field]').forEach(inp => {
+      inp.addEventListener('input', () => {
+        const idx = Number(inp.getAttribute('data-tpl-idx'));
+        const field = inp.getAttribute('data-tpl-field');
+        const cur = Store.getState().templates[templateSplit] || [];
+        if (!cur[idx]) return;
+        let val;
+        if (field === 'defaultNote') {
+          val = inp.value;
+        } else if (field === 'defaultDist') {
+          val = inp.value === '' ? '' : Math.max(0, Number(inp.value) || 0);
+        } else if (field === 'defaultSets') {
+          val = Math.max(1, Math.min(12, Number(inp.value) || 1));
+        } else {
+          val = inp.value === '' ? 0 : Math.max(0, Number(inp.value) || 0);
+        }
+        const updatedItem = { ...cur[idx], [field]: val, updatedAt: Date.now() };
+        delete updatedItem.defaultSetList; // uniform inline override replaces custom pyramid list
+        const next = cur.map((x, i) => i === idx ? updatedItem : x);
+        Store.updateTemplate(templateSplit, next, { silent: true });
+        refreshDraftIfUnstartedFor(templateSplit);
+        const metaEl = container.querySelector('#routine-meta-count');
+        if (metaEl) {
+          const sumSets = next.reduce((s, ex) => s + (Number(ex.defaultSets) || (ex.type === 'cardio' ? 1 : 3)), 0);
+          metaEl.textContent = `${next.length} ${next.length === 1 ? 'exercise' : 'exercises'} · ${sumSets} target ${sumSets === 1 ? 'set' : 'sets'} · Changes save automatically and load into Log session.`;
+        }
+      });
+    });
+
+    // Reorder
+    container.querySelectorAll('[data-tpl-up]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const i = Number(btn.getAttribute('data-tpl-up'));
+        const cur = [...(Store.getState().templates[templateSplit] || [])];
+        if (i <= 0) return;
+        [cur[i - 1], cur[i]] = [cur[i], cur[i - 1]];
+        Store.updateTemplate(templateSplit, cur);
+        refreshDraftIfUnstartedFor(templateSplit);
+      });
+    });
+
+    container.querySelectorAll('[data-tpl-down]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const i = Number(btn.getAttribute('data-tpl-down'));
+        const cur = [...(Store.getState().templates[templateSplit] || [])];
+        if (i >= cur.length - 1) return;
+        [cur[i], cur[i + 1]] = [cur[i + 1], cur[i]];
+        Store.updateTemplate(templateSplit, cur);
+        refreshDraftIfUnstartedFor(templateSplit);
+      });
+    });
+
+    // Rename / change muscle / change type
+    container.querySelectorAll('[data-tpl-edit]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const i = Number(btn.getAttribute('data-tpl-edit'));
+        const cur = [...(Store.getState().templates[templateSplit] || [])];
+        const ex = cur[i];
+        if (!ex) return;
+        openEditExerciseModal(ex, {
+          split: templateSplit,
+          showTemplateSync: false,
+          onSave({ name, muscle, type }) {
+            const updated = {
+              ...ex,
+              name,
+              muscle,
+              type,
+              defaultSets: type === 'cardio' ? 1 : (ex.defaultSets || 3),
+              defaultWeight: ex.defaultWeight ?? 0,
+              defaultReps: ex.defaultReps ?? 10,
+              defaultSec: ex.defaultSec ?? 60,
+              defaultMin: ex.defaultMin ?? 25,
+              updatedAt: Date.now()
+            };
+            if (type !== (ex.type || 'strength')) delete updated.defaultSetList;
+            cur[i] = updated;
+            Store.updateTemplate(templateSplit, cur);
+            refreshDraftIfUnstartedFor(templateSplit);
+            UI.toast(`Updated ${name}`);
+          }
+        });
+      });
+    });
+
+    // Delete from routine
+    container.querySelectorAll('[data-tpl-del]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const i = Number(btn.getAttribute('data-tpl-del'));
+        const cur = Store.getState().templates[templateSplit] || [];
+        const removed = cur[i];
+        const next = cur.filter((_, idx) => idx !== i);
+        Store.updateTemplate(templateSplit, next);
+        refreshDraftIfUnstartedFor(templateSplit);
+        if (removed) UI.toast(`Deleted ${removed.name} from ${meta.name}`, 'trash');
+      });
+    });
+
+    // Add exercise to routine
+    container.querySelector('#btn-add-tpl-ex').addEventListener('click', () => {
+      openAddExerciseModal(templateSplit, {
+        allowSaveToTemplate: false,
+        onAdd(chosen) {
+          const cur = Store.getState().templates[templateSplit] || [];
+          const next = [...cur, {
+            name: chosen.name,
+            muscle: chosen.muscle,
+            type: chosen.type,
+            defaultSets: chosen.defaultSets,
+            defaultWeight: chosen.defaultWeight,
+            defaultReps: chosen.defaultReps,
+            defaultSec: chosen.defaultSec,
+            defaultMin: chosen.defaultMin,
+            defaultDist: chosen.defaultDist,
+            defaultNote: chosen.defaultNote,
+            updatedAt: Date.now()
+          }];
+          Store.updateTemplate(templateSplit, next);
+          refreshDraftIfUnstartedFor(templateSplit);
+          UI.toast(`Added ${chosen.name} to ${meta.name} routine`);
+        }
+      });
+    });
+
+    // Jump straight into logging this routine
+    container.querySelector('#btn-start-from-tpl').addEventListener('click', () => {
+      draft = buildDraftFromSplit(templateSplit);
+      Store.saveDraft(draft);
+      activeTab = 'log';
+      render(mount, app);
+    });
+
+    // Restore defaults
+    container.querySelector('#btn-reset-tpls').addEventListener('click', () => {
+      UI.confirmDialog({
+        title: 'Restore default routines?',
+        message: 'Resets Push, Pull, Legs, and Core / Cardio routines back to the built-in exercises. Your logged workout history will not be affected.',
+        confirmLabel: 'Restore defaults',
+        onConfirm() {
+        const activeSplit = templateSplit;
+        Store.saveDraft(null);
+        draft = null;
+        Store.resetTemplates();
+        draft = buildDraftFromSplit(activeSplit);
+        Store.saveDraft(draft);
+        UI.toast('Default routines restored');
+        }
+      });
+    });
+  }
+
+  /* ---- Tab 3: History (with Edit session, Repeat session & Delete) ---- */
+  function renderHistoryTab(mount, state, app) {
+    const unit = state.settings.unit;
+    const dUnit = U.distUnit(unit);
+    const list = state.workouts
+      .filter(w => historyFilter === 'all' || w.split === historyFilter)
+      .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
+
+    const container = mount.querySelector('#workouts-tab-body');
+    container.innerHTML = `
+      <div class="stack-md">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <div class="segmented" role="group" aria-label="Filter by split">
+            <button type="button" class="${historyFilter === 'all' ? 'is-active' : ''}" data-hfilter="all">All (${state.workouts.length})</button>
+            ${U.SPLIT_ORDER.map(sp => {
+              const cnt = state.workouts.filter(w => w.split === sp).length;
+              return `<button type="button" class="${historyFilter === sp ? 'is-active' : ''}" data-hfilter="${sp}">${U.escapeHtml(sp === 'core' ? 'Core / Cardio' : U.SPLIT_META[sp].name)} (${cnt})</button>`;
+            }).join('')}
+          </div>
+        </div>
+
+        ${list.length === 0 ? `
+          <div class="card empty-state">
+            <div class="empty-state-icon">${Icons.dumbbell}</div>
+            <div style="font-weight:600;color:var(--ink-primary);">No sessions logged yet</div>
+            <div style="font-size:var(--text-sm);">Switch to Log session to record your first Push, Pull, Legs, or Core / Cardio workout.</div>
+          </div>
+        ` : `
+          <div class="stack-sm">
+            ${list.map(wk => {
+              const st = U.summarizeWorkout(wk);
+              const open = expandedSessionIds.has(wk.id);
+              const bits = [`${wk.exercises.length} exercises`, `${st.totalSets} sets`];
+              if (st.totalVolume > 0) bits.push(`${U.fmtNumber(st.totalVolume)} ${unit}`);
+              if (st.totalCardioMin > 0) bits.push(`${st.totalCardioMin} min cardio`);
+              if (wk.durationMin) bits.push(`${wk.durationMin}m`);
+              return `
+                <article class="history-card">
+                  <button type="button" class="history-head" data-toggle-hist="${wk.id}" aria-expanded="${open}">
+                    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+                      ${UI.splitBadgeHtml(wk.split)}
+                      <div>
+                        <div style="font-weight:650;font-size:var(--text-sm);color:var(--ink-primary);">
+                          ${U.escapeHtml(U.formatDateMedium(wk.date))}
+                        </div>
+                        <div style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:2px;" class="tabular">
+                          ${U.escapeHtml(bits.join(' · '))}
+                        </div>
+                      </div>
+                    </div>
+                    <span style="width:18px;height:18px;color:var(--ink-muted);transition:transform 180ms;transform:rotate(${open ? 180 : 0}deg);">${Icons.chevronDown}</span>
+                  </button>
+
+                  ${open ? `
+                    <div class="history-body">
+                      ${wk.note ? `<p style="font-size:var(--text-xs);color:var(--ink-secondary);font-style:italic;padding:12px 0 4px;">“${U.escapeHtml(wk.note)}”</p>` : ''}
+                      <div>
+                        ${wk.exercises.map(ex => {
+                          let setsText = '';
+                          if (ex.type === 'cardio') {
+                            setsText = ex.sets.map(s => [
+                              s.durationMin ? `${s.durationMin} min` : '',
+                              s.distance ? `${U.round1(Number(s.distance))} ${dUnit}` : '',
+                              s.note || ''
+                            ].filter(Boolean).join(' · ')).join(' / ');
+                          } else if (ex.type === 'timed') {
+                            setsText = ex.sets.map(s => `${s.durationSec || 0}s${s.note ? ` (${s.note})` : ''}`).join(', ');
+                          } else {
+                            setsText = ex.sets.map(s => `${Number(s.weight) > 0 ? `${U.fmtLift(s.weight)} ${unit}` : 'BW'} × ${s.reps || 0}`).join('  ·  ');
+                          }
+                          return `
+                            <div class="history-ex-item">
+                              <div>
+                                <strong style="color:var(--ink-primary);">${U.escapeHtml(ex.name)}</strong>
+                                ${ex.muscle ? `<span style="font-size:0.72rem;color:var(--ink-muted);margin-left:6px;">${U.escapeHtml(ex.muscle)}</span>` : ''}
+                              </div>
+                              <div class="tabular" style="font-size:var(--text-xs);color:var(--ink-secondary);">${U.escapeHtml(setsText)}</div>
+                            </div>
+                          `;
+                        }).join('')}
+                      </div>
+                      <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:14px;">
+                        <button type="button" class="btn btn-secondary btn-sm" data-edit-wk="${wk.id}">${Icons.edit} Edit session</button>
+                        <button type="button" class="btn btn-secondary btn-sm" data-repeat-wk="${wk.id}">${Icons.refresh} Repeat session</button>
+                        <button type="button" class="btn btn-danger-soft btn-sm" data-del-wk="${wk.id}">${Icons.trash} Delete</button>
+                      </div>
+                    </div>
+                  ` : ''}
+                </article>
+              `;
+            }).join('')}
+          </div>
+        `}
+      </div>
+    `;
+
+    container.querySelectorAll('[data-hfilter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        historyFilter = btn.getAttribute('data-hfilter');
+        renderHistoryTab(mount, state, app);
+      });
+    });
+
+    container.querySelectorAll('[data-toggle-hist]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-toggle-hist');
+        if (expandedSessionIds.has(id)) expandedSessionIds.delete(id);
+        else expandedSessionIds.add(id);
+        renderHistoryTab(mount, state, app);
+      });
+    });
+
+    container.querySelectorAll('[data-edit-wk]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-edit-wk');
+        const wk = state.workouts.find(w => w.id === id);
+        if (!wk) return;
+        draft = {
+          editingId: wk.id,
+          editingCreatedAt: wk.createdAt || Date.now(),
+          split: wk.split,
+          date: wk.date,
+          timerElapsedSec: Math.max(0, Number(wk.durationMin) || 0) * 60,
+          timerStartedAt: null,
+          note: wk.note || '',
+          exercises: wk.exercises.map(ex => ({
+            ...ex,
+            sets: ex.sets.map(s => ({ ...s, done: true }))
+          }))
+        };
+        Store.saveDraft(draft);
+        app.syncSessionTimerUI();
+        activeTab = 'log';
+        render(mount, app);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+
+    container.querySelectorAll('[data-repeat-wk]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-repeat-wk');
+        const wk = state.workouts.find(w => w.id === id);
+        if (!wk) return;
+        draft = {
+          editingId: null,
+          editingCreatedAt: null,
+          split: wk.split,
+          date: U.todayKey(),
+          timerElapsedSec: 0,
+          timerStartedAt: null,
+          note: '',
+          exercises: wk.exercises.map(ex => ({
+            ...ex,
+            sets: ex.sets.map(s => ({ ...s, done: false }))
+          }))
+        };
+        Store.saveDraft(draft);
+        app.syncSessionTimerUI();
+        activeTab = 'log';
+        render(mount, app);
+        UI.toast(`Loaded ${U.SPLIT_META[wk.split].name} session into logger`);
+      });
+    });
+
+    container.querySelectorAll('[data-del-wk]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-del-wk');
+        const wk = state.workouts.find(w => w.id === id);
+        if (!wk) return;
+        UI.confirmDialog({
+          title: 'Delete workout?',
+          message: `Remove your ${U.SPLIT_META[wk.split].name} session from ${U.formatDateMedium(wk.date)}?`,
+          confirmLabel: 'Delete',
+          danger: true,
+          onConfirm() {
+            Store.deleteWorkout(id);
+            UI.toast('Workout deleted', 'trash');
+          }
+        });
+      });
+    });
+  }
+
+  function render(mount, app, params = {}) {
+    if (params.tab) {
+      if (params.tab === 'templates' || params.tab === 'routines') activeTab = 'routines';
+      else if (params.tab === 'log' || params.tab === 'history') activeTab = params.tab;
+    }
+    if (params.split && U.SPLIT_ORDER.includes(params.split)) {
+      activeTab = 'log';
+      templateSplit = params.split;
+    }
+    ensureDraft(params.split);
+
+    const state = Store.getState();
+
+    mount.innerHTML = `
+      <div class="page-view stack-md">
+        <header class="page-header">
+          <div>
+            <div class="page-eyebrow">4-day rotation · Push → Pull → Legs → Core / Cardio</div>
+            <h1 class="page-title">Workouts</h1>
+            <p class="page-subtitle">Customize exercises, sets, weights, and reps on any day of your split.</p>
+          </div>
+          <div class="page-actions">
+            <div class="segmented" role="tablist" aria-label="Workouts section">
+              <button type="button" class="${activeTab === 'log' ? 'is-active' : ''}" data-wtab="log">Log session</button>
+              <button type="button" class="${activeTab === 'routines' ? 'is-active' : ''}" data-wtab="routines">Edit routines</button>
+              <button type="button" class="${activeTab === 'history' ? 'is-active' : ''}" data-wtab="history">History</button>
+            </div>
+          </div>
+        </header>
+
+        <div id="workouts-tab-body"></div>
+      </div>
+    `;
+
+    mount.querySelectorAll('[data-wtab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeTab = btn.getAttribute('data-wtab');
+        if (activeTab === 'routines' && draft && draft.split) {
+          templateSplit = draft.split;
+        }
+        if (window.location.hash.includes('?')) {
+          history.replaceState(null, '', '#/workouts');
+        }
+        render(mount, app);
+      });
+    });
+
+    if (activeTab === 'log') renderLogTab(mount, state, app);
+    else if (activeTab === 'routines') renderRoutinesTab(mount, state, app);
+    else renderHistoryTab(mount, state, app);
+  }
+
+  function syncDraftAfterUnitChange() {
+    draft = Store.getDraft();
+  }
+
+  function updateTimerDisplay(remainingSec, running) {
+    const el = document.getElementById('wk-timer-display');
+    if (el) {
+      el.textContent = U.formatDuration(remainingSec);
+      el.classList.toggle('is-running', running);
+    }
+  }
+
+  function updateSessionTimerDisplay(elapsedSec, running) {
+    const el = document.getElementById('wk-session-timer-display');
+    if (el) {
+      el.textContent = U.formatElapsed(elapsedSec);
+      el.classList.toggle('is-session-running', running);
+    }
+  }
+
+  return { render, syncDraftAfterUnitChange, updateTimerDisplay, updateSessionTimerDisplay };
+})();

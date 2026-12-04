@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#fbf8f3" />
+  <title>Today — Cadence</title>
+
+  <!-- Inline warm terracotta favicon -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='10' fill='%23c85a32'/%3E%3Cpath d='M8 24a10 10 0 0 1 20 0' fill='none' stroke='%23fffaf4' stroke-width='2.6' stroke-linecap='round'/%3E%3Cpath d='M18 24V13l4 2.8' fill='none' stroke='%23fffaf4' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M7 27.5h22' stroke='%23fffaf4' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E" />
+
+  <!-- Warm Editorial Google Fonts (gracefully falls back offline) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..600;1,9..144,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Modular Stylesheets -->
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/components.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation Bar -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="#/today" class="brand" aria-label="Cadence home">
+          <span class="brand-mark" id="brand-mark"></span>
+          <span class="brand-name">Cadence</span>
+        </a>
+
+        <nav class="nav-desktop" id="nav-desktop" aria-label="Primary navigation"></nav>
+
+        <div class="topbar-right">
+          <button type="button" class="topbar-timer is-session tabular" id="topbar-session-btn" hidden aria-label="Active workout timer" title="Workout timer running — click to return">
+            <span class="pulse-dot"></span>
+            <span data-session-text>0:00</span>
+          </button>
+
+          <button type="button" class="topbar-timer tabular" id="topbar-timer-btn" hidden aria-label="Active rest timer" title="Rest timer — click to return">
+            <span class="pulse-dot"></span>
+            <span data-timer-text>0:00</span>
+          </button>
+
+          <div class="unit-pill" role="group" aria-label="Weight units">
+            <button type="button" data-topbar-unit="lbs" class="is-active" aria-pressed="true">lbs</button>
+            <button type="button" data-topbar-unit="kg" aria-pressed="false">kg</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Active Page Container -->
+    <main class="main-content is-narrow" id="main-content" tabindex="-1"></main>
+
+    <!-- Quiet Footer -->
+    <footer class="app-footer">
+      <span>Cadence · Daily weight &amp; Push / Pull / Legs / Core tracker</span>
+      <span>Stored locally · <a href="#/goals?section=backups" style="color:var(--ink-secondary);text-decoration:underline;text-underline-offset:3px;">Back up &amp; revert</a></span>
+    </footer>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="nav-mobile" id="nav-mobile" aria-label="Mobile navigation"></nav>
+  </div>
+
+  <!-- Modal & Toast Portals -->
+  <div id="modal-root"></div>
+  <div class="toast-region" id="toast-region" aria-live="polite"></div>
+
+  <!-- Zero-build Scripts (works directly over file:// and http://) -->
+  <script defer src="js/icons.js"></script>
+  <script defer src="js/utils.js"></script>
+  <script defer src="js/seed.js"></script>
+  <script defer src="js/store.js"></script>
+  <script defer src="js/charts.js"></script>
+  <script defer src="js/ui.js"></script>
+  <script defer src="js/views/today.js"></script>
+  <script defer src="js/views/weight.js"></script>
+  <script defer src="js/views/workouts.js"></script>
+  <script defer src="js/views/progress.js"></script>
+  <script defer src="js/views/goals.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>

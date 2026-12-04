@@ -1,0 +1,478 @@
+/* ==========================================================================
+   Cadence — Persistent LocalStorage Store & Data Operations
+   ========================================================================== */
+
+window.Cadence = window.Cadence || {};
+
+window.Cadence.Store = (function () {
+  const STORAGE_KEY = 'cadence_fitness_state_v1';
+  const DRAFT_KEY = 'cadence_workout_draft_v1';
+  const SNAPSHOTS_KEY = 'cadence_snapshots_v1';
+  const MAX_SNAPSHOTS = 10;
+  const U = window.Cadence.Utils;
+  const Seed = window.Cadence.Seed;
+
+  let state = null;
+  let listeners = [];
+
+  function safeRead(key) {
+    try {
+      const raw = window.localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function safeWrite(key, val) {
+    try {
+      window.localStorage.setItem(key, JSON.stringify(val));
+    } catch (_) {
+      // Fallback gracefully in restricted environments
+    }
+  }
+
+  function safeRemove(key) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch (_) {}
+  }
+
+  function normalizeState(raw) {
+    const base = Seed.createEmptyState();
+    if (!raw || typeof raw !== 'object') return Seed.createSampleState();
+    return {
+      version: 1,
+      isDemo: Boolean(raw.isDemo),
+      demoBannerDismissed: Boolean(raw.demoBannerDismissed),
+      settings: { ...base.settings, ...(raw.settings || {}) },
+      goal: {
+        ...base.goal,
+        ...(raw.goal || {}),
+        milestoneRewards: {
+          ...base.goal.milestoneRewards,
+          ...((raw.goal && raw.goal.milestoneRewards) || {})
+        }
+      },
+      weights: Array.isArray(raw.weights) ? raw.weights : [],
+      workouts: Array.isArray(raw.workouts) ? raw.workouts : [],
+      templates: {
+        ...base.templates,
+        ...(raw.templates || {})
+      }
+    };
+  }
+
+  function init() {
+    const stored = safeRead(STORAGE_KEY);
+    if (stored) {
+      state = normalizeState(stored);
+    } else {
+      state = Seed.createSampleState();
+      safeWrite(STORAGE_KEY, state);
+    }
+  }
+
+  function getState() {
+    if (!state) init();
+    return state;
+  }
+
+  function commit() {
+    safeWrite(STORAGE_KEY, state);
+    for (const fn of listeners) fn(state);
+  }
+
+  function subscribe(fn) {
+    listeners.push(fn);
+    return () => {
+      listeners = listeners.filter(f => f !== fn);
+    };
+  }
+
+  /* ---- Weight CRUD ---- */
+  function upsertWeight({ id, date, weight, timeOfDay = 'morning', note = '' }) {
+    const cleanWeight = U.round1(Number(weight));
+    if (!date || !Number.isFinite(cleanWeight) || cleanWeight <= 0) return null;
+
+    const existingIdx = id
+      ? state.weights.findIndex(w => w.id === id)
+      : state.weights.findIndex(w => w.date === date);
+
+    const record = {
+      id: existingIdx >= 0 ? state.weights[existingIdx].id : U.uid('w'),
+      date,
+      weight: cleanWeight,
+      timeOfDay: timeOfDay || 'morning',
+      note: (note || '').trim()
+    };
+
+    if (existingIdx >= 0) {
+      // If editing changed the date onto another existing date, replace that duplicate too
+      state.weights[existingIdx] = record;
+      state.weights = state.weights.filter((w, i) => i === existingIdx || w.date !== date);
+    } else {
+      state.weights.push(record);
+    }
+    state.weights.sort((a, b) => a.date.localeCompare(b.date));
+    commit();
+    return record;
+  }
+
+  function deleteWeight(id) {
+    state.weights = state.weights.filter(w => w.id !== id);
+    commit();
+  }
+
+  /* ---- Workout CRUD ---- */
+  function addWorkout(session) {
+    const record = {
+      id: session.id || U.uid('wk'),
+      date: session.date || U.todayKey(),
+      split: session.split || 'push',
+      durationMin: session.durationMin === null || session.durationMin === undefined || session.durationMin === ''
+        ? 0
+        : Math.max(0, Math.round(Number(session.durationMin) || 0)),
+      note: (session.note || '').trim(),
+      createdAt: session.createdAt || Date.now(),
+      exercises: (session.exercises || []).map(ex => ({
+        name: ex.name.trim(),
+        muscle: ex.muscle || '',
+        type: ex.type || 'strength',
+        sets: (ex.sets || []).map(s => ({ ...s }))
+      }))
+    };
+    const idx = state.workouts.findIndex(w => w.id === record.id);
+    if (idx >= 0) {
+      state.workouts[idx] = record;
+    } else {
+      state.workouts.push(record);
+    }
+    state.workouts.sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
+    commit();
+    return record;
+  }
+
+  function deleteWorkout(id) {
+    state.workouts = state.workouts.filter(w => w.id !== id);
+    commit();
+  }
+
+  function updateTemplate(split, exercises, opts = {}) {
+    state.templates[split] = exercises.map(ex => ({ ...ex }));
+    if (opts.silent) {
+      safeWrite(STORAGE_KEY, state);
+    } else {
+      commit();
+    }
+  }
+
+  function resetTemplates() {
+    createSnapshot('Before resetting default routines', { silent: true });
+    const defaults = Seed.getDefaultTemplates();
+    if (state.settings.unit === 'kg') {
+      for (const split of U.SPLIT_ORDER) {
+        defaults[split] = defaults[split].map(ex => ({
+          ...ex,
+          defaultWeight: ex.defaultWeight ? U.convertWeight(ex.defaultWeight, 'lbs', 'kg', 'lift') : ex.defaultWeight,
+          defaultDist: ex.defaultDist ? U.convertDistance(ex.defaultDist, 'lbs', 'kg') : ex.defaultDist
+        }));
+      }
+    }
+    state.templates = defaults;
+    commit();
+  }
+
+  /* ---- Draft Workout Persistence ---- */
+  function getDraft() {
+    return safeRead(DRAFT_KEY);
+  }
+
+  function saveDraft(draft) {
+    if (!draft) safeRemove(DRAFT_KEY);
+    else safeWrite(DRAFT_KEY, draft);
+  }
+
+  /* ---- Goal & Settings ---- */
+  function updateGoal(patch) {
+    state.goal = {
+      ...state.goal,
+      ...patch,
+      milestoneRewards: {
+        ...state.goal.milestoneRewards,
+        ...(patch.milestoneRewards || {})
+      }
+    };
+    commit();
+  }
+
+  function updateSettings(patch) {
+    state.settings = { ...state.settings, ...patch };
+    commit();
+  }
+
+  function dismissDemoBanner() {
+    state.demoBannerDismissed = true;
+    commit();
+  }
+
+  function setUnit(newUnit) {
+    const oldUnit = state.settings.unit;
+    if (newUnit === oldUnit || (newUnit !== 'lbs' && newUnit !== 'kg')) return;
+
+    state.settings.unit = newUnit;
+    if (state.settings.height) {
+      state.settings.height = U.convertHeight(state.settings.height, oldUnit, newUnit);
+    }
+    state.goal.startWeight = U.convertWeight(state.goal.startWeight, oldUnit, newUnit, 'body');
+    state.goal.targetWeight = U.convertWeight(state.goal.targetWeight, oldUnit, newUnit, 'body');
+
+    state.weights = state.weights.map(w => ({
+      ...w,
+      weight: U.convertWeight(w.weight, oldUnit, newUnit, 'body')
+    }));
+
+    state.workouts = state.workouts.map(wk => ({
+      ...wk,
+      exercises: (wk.exercises || []).map(ex => ({
+        ...ex,
+        sets: (ex.sets || []).map(s => {
+          if (ex.type === 'cardio') {
+            return { ...s, distance: s.distance !== '' && s.distance !== undefined ? U.convertDistance(s.distance, oldUnit, newUnit) : s.distance };
+          }
+          if (ex.type === 'timed') return s;
+          return { ...s, weight: s.weight ? U.convertWeight(s.weight, oldUnit, newUnit, 'lift') : s.weight };
+        })
+      }))
+    }));
+
+    for (const split of U.SPLIT_ORDER) {
+      state.templates[split] = (state.templates[split] || []).map(ex => ({
+        ...ex,
+        defaultWeight: ex.defaultWeight ? U.convertWeight(ex.defaultWeight, oldUnit, newUnit, 'lift') : ex.defaultWeight,
+        defaultDist: ex.defaultDist ? U.convertDistance(ex.defaultDist, oldUnit, newUnit) : ex.defaultDist,
+        defaultSetList: Array.isArray(ex.defaultSetList)
+          ? ex.defaultSetList.map(s => {
+              if (ex.type === 'cardio' && s.distance) return { ...s, distance: U.convertDistance(s.distance, oldUnit, newUnit) };
+              if (ex.type === 'strength' && s.weight) return { ...s, weight: U.convertWeight(s.weight, oldUnit, newUnit, 'lift') };
+              return { ...s };
+            })
+          : ex.defaultSetList
+      }));
+    }
+
+    // Also convert saved workout draft if present
+    const draft = getDraft();
+    if (draft && draft.exercises) {
+      draft.exercises = draft.exercises.map(ex => ({
+        ...ex,
+        sets: (ex.sets || []).map(s => {
+          if (ex.type === 'cardio' && s.distance) {
+            return { ...s, distance: U.convertDistance(s.distance, oldUnit, newUnit) };
+          }
+          if (ex.type === 'strength' && s.weight) {
+            return { ...s, weight: U.convertWeight(s.weight, oldUnit, newUnit, 'lift') };
+          }
+          return s;
+        })
+      }));
+      saveDraft(draft);
+    }
+
+    commit();
+  }
+
+  /* ---- Restore Points (Automatic & Manual Snapshots) ---- */
+  function getSnapshots() {
+    const raw = safeRead(SNAPSHOTS_KEY);
+    return Array.isArray(raw) ? raw : [];
+  }
+
+  function writeSnapshots(list) {
+    let trimmed = list.slice(0, MAX_SNAPSHOTS);
+    if (trimmed.length === 0) {
+      safeWrite(SNAPSHOTS_KEY, []);
+      return true;
+    }
+    while (trimmed.length > 0) {
+      try {
+        window.localStorage.setItem(SNAPSHOTS_KEY, JSON.stringify(trimmed));
+        return true;
+      } catch (_) {
+        trimmed = trimmed.slice(0, -1);
+      }
+    }
+    return false;
+  }
+
+  function createSnapshot(reason = 'Manual checkpoint', opts = {}) {
+    if (!state) return null;
+    const snap = {
+      id: U.uid('snap'),
+      createdAt: Date.now(),
+      reason: String(reason || 'Manual checkpoint').trim().slice(0, 60),
+      summary: {
+        weights: (state.weights || []).length,
+        workouts: (state.workouts || []).length,
+        unit: (state.settings && state.settings.unit) || 'lbs',
+        isDemo: Boolean(state.isDemo)
+      },
+      data: JSON.parse(JSON.stringify(state))
+    };
+    const list = [snap, ...getSnapshots()];
+    writeSnapshots(list);
+    if (!opts.silent) {
+      for (const fn of listeners) fn(state);
+    }
+    return snap;
+  }
+
+  function restoreSnapshot(id) {
+    const list = getSnapshots();
+    const target = list.find(s => s.id === id);
+    if (!target || !target.data) return false;
+    // Save current state first so even a revert can be undone
+    createSnapshot('Before reverting to checkpoint', { silent: true });
+    state = normalizeState(target.data);
+    saveDraft(null);
+    commit();
+    return true;
+  }
+
+  function deleteSnapshot(id) {
+    const next = getSnapshots().filter(s => s.id !== id);
+    writeSnapshots(next);
+    for (const fn of listeners) fn(state);
+  }
+
+  /* ---- Data Lifecycle ---- */
+  function startFresh(customGoal, opts = {}) {
+    if ((state.weights && state.weights.length) || (state.workouts && state.workouts.length)) {
+      createSnapshot(state.isDemo ? 'Before clearing sample data' : 'Before "Start fresh"', { silent: true });
+    }
+    const unit = state.settings.unit;
+    const prevSettings = { ...state.settings };
+    const prevTemplates = JSON.parse(JSON.stringify(state.templates || Seed.getDefaultTemplates()));
+    const fresh = Seed.createEmptyState();
+    fresh.settings = prevSettings;
+    fresh.templates = prevTemplates;
+    if (unit === 'kg') {
+      fresh.goal.startWeight = U.convertWeight(fresh.goal.startWeight, 'lbs', 'kg', 'body');
+      fresh.goal.targetWeight = U.convertWeight(fresh.goal.targetWeight, 'lbs', 'kg', 'body');
+    }
+    if (customGoal) {
+      fresh.goal = {
+        ...fresh.goal,
+        ...customGoal,
+        milestoneRewards: { 25: '', 50: '', 75: '', 100: '' }
+      };
+    }
+    if (opts.logStartWeight && fresh.goal.startWeight > 0) {
+      fresh.weights.push({
+        id: U.uid('w'),
+        date: fresh.goal.startDate || U.todayKey(),
+        weight: U.round1(Number(fresh.goal.startWeight)),
+        timeOfDay: new Date().getHours() < 12 ? 'morning' : (new Date().getHours() < 17 ? 'afternoon' : 'evening'),
+        note: 'Starting weight'
+      });
+    }
+    state = fresh;
+    saveDraft(null);
+    commit();
+  }
+
+  function loadSampleData() {
+    if (!state.isDemo && ((state.weights && state.weights.length) || (state.workouts && state.workouts.length))) {
+      createSnapshot('Before loading sample data', { silent: true });
+    }
+    const lastBackupAt = state.settings && state.settings.lastBackupAt;
+    state = Seed.createSampleState();
+    if (lastBackupAt) state.settings.lastBackupAt = lastBackupAt;
+    saveDraft(null);
+    commit();
+  }
+
+  function exportJson() {
+    const nowIso = new Date().toISOString();
+    state.settings.lastBackupAt = nowIso;
+    safeWrite(STORAGE_KEY, state);
+    const payload = {
+      ...state,
+      app: 'Cadence',
+      exportedAt: nowIso
+    };
+    for (const fn of listeners) fn(state);
+    return JSON.stringify(payload, null, 2);
+  }
+
+  function exportWeightsCsv() {
+    const series = U.computeTrendSeries(state.weights);
+    const unit = state.settings.unit;
+    const rows = [`date,weight_${unit},trend_7d_${unit},daily_target_${unit},time_of_day,note`];
+    for (const e of series) {
+      const target = U.getTargetWeightForDate(state.goal, e.date);
+      const safeNote = `"${String(e.note || '').replace(/"/g, '""')}"`;
+      rows.push(`${e.date},${U.fmtWeight(e.weight)},${U.fmtWeight(e.trend)},${U.fmtWeight(target)},${e.timeOfDay || ''},${safeNote}`);
+    }
+    return rows.join('\n');
+  }
+
+  function inspectBackupJson(jsonText) {
+    const parsed = JSON.parse(jsonText);
+    const data = parsed && parsed.state && Array.isArray(parsed.state.weights) ? parsed.state : parsed;
+    if (!data || typeof data !== 'object' || !Array.isArray(data.weights)) {
+      throw new Error('This file is not a valid Cadence backup file.');
+    }
+    const unit = (data.settings && data.settings.unit) || 'lbs';
+    return {
+      weightsCount: data.weights.length,
+      workoutsCount: Array.isArray(data.workouts) ? data.workouts.length : 0,
+      unit,
+      exportedAt: parsed.exportedAt || null,
+      goalMode: (data.goal && data.goal.mode) || 'lose',
+      startWeight: data.goal ? data.goal.startWeight : null,
+      targetWeight: data.goal ? data.goal.targetWeight : null
+    };
+  }
+
+  function importJson(jsonText) {
+    const parsed = JSON.parse(jsonText);
+    const data = parsed && parsed.state && Array.isArray(parsed.state.weights) ? parsed.state : parsed;
+    if (!data || typeof data !== 'object' || !Array.isArray(data.weights)) {
+      throw new Error('This file is not a valid Cadence backup file.');
+    }
+    createSnapshot('Before restoring backup file', { silent: true });
+    state = normalizeState({ ...data, isDemo: false, demoBannerDismissed: true });
+    saveDraft(null);
+    commit();
+  }
+
+  init();
+
+  return {
+    getState,
+    subscribe,
+    upsertWeight,
+    deleteWeight,
+    addWorkout,
+    deleteWorkout,
+    updateTemplate,
+    resetTemplates,
+    getDraft,
+    saveDraft,
+    updateGoal,
+    updateSettings,
+    dismissDemoBanner,
+    setUnit,
+    getSnapshots,
+    createSnapshot,
+    restoreSnapshot,
+    deleteSnapshot,
+    startFresh,
+    loadSampleData,
+    exportJson,
+    exportWeightsCsv,
+    inspectBackupJson,
+    importJson
+  };
+})();

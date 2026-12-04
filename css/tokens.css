@@ -1,0 +1,225 @@
+/* ==========================================================================
+   Cadence — Design Tokens
+   Warm, sunlit editorial palette. No harsh black, no neon blues or greens.
+   ========================================================================== */
+
+:root {
+  /* Surfaces */
+  --bg-canvas: #fbf8f3;
+  --bg-surface: #fffdf9;
+  --bg-subtle: #f4ede2;
+  --bg-muted: #ebe1d2;
+  --bg-hover: #f7f1e7;
+
+  /* Borders */
+  --border-hairline: #e9dfd1;
+  --border-soft: #dfd2c0;
+  --border-strong: #c8b69e;
+
+  /* Typography Ink */
+  --ink-primary: #2b2118;
+  --ink-secondary: #635345;
+  --ink-muted: #8c7b6b;
+  --ink-faint: #afa090;
+  --ink-on-accent: #fffaf4;
+
+  /* Primary & Semantic Earthy Accents */
+  --accent: #c85a32;           /* Baked terracotta */
+  --accent-hover: #b14a25;
+  --accent-active: #993e1d;
+  --accent-soft: #f9eae3;
+  --accent-ring: rgba(200, 90, 50, 0.22);
+
+  --olive: #637348;            /* Calm warm olive (on-track / completed) */
+  --olive-soft: #edf1e6;
+  --olive-border: #d2dcbf;
+
+  --honey: #b87a1e;            /* Toasted honey ochre (PRs / gentle nudge / legs) */
+  --honey-soft: #faf0df;
+  --honey-border: #e9d3ad;
+
+  --fig: #8b4752;              /* Warm dusty fig (pull / behind caution) */
+  --fig-soft: #f6eaec;
+  --fig-border: #e3c8cd;
+
+  --clay: #9e6240;             /* Roasted sienna / clay */
+  --clay-soft: #f5ebe4;
+
+  /* 4-Day Workout Split Colors */
+  --split-push: #c85a32;
+  --split-push-bg: #f9eae3;
+  --split-push-border: #ecc8b8;
+
+  --split-pull: #8b4752;
+  --split-pull-bg: #f6eaec;
+  --split-pull-border: #e2c5ca;
+
+  --split-legs: #b87a1e;
+  --split-legs-bg: #faf0df;
+  --split-legs-border: #e8d2ab;
+
+  --split-core: #637348;
+  --split-core-bg: #edf1e6;
+  --split-core-border: #ced9ba;
+
+  /* Fonts */
+  --font-display: 'Fraunces', Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+  --font-sans: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+
+  /* Type Scale */
+  --text-xs: 0.75rem;      /* 12px */
+  --text-sm: 0.875rem;     /* 14px */
+  --text-base: 0.96875rem; /* 15.5px */
+  --text-lg: 1.125rem;     /* 18px */
+  --text-xl: 1.375rem;     /* 22px */
+  --text-2xl: 1.75rem;     /* 28px */
+  --text-3xl: 2.35rem;     /* 37.6px */
+  --text-hero: clamp(3rem, 6vw, 4.35rem);
+
+  /* Radii */
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius-md: 18px;
+  --radius-lg: 24px;
+  --radius-xl: 30px;
+  --radius-pill: 999px;
+
+  /* Warm Shadows */
+  --shadow-xs: 0 1px 2px rgba(56, 39, 24, 0.04);
+  --shadow-sm: 0 4px 16px rgba(56, 39, 24, 0.045), 0 1px 3px rgba(56, 39, 24, 0.03);
+  --shadow-md: 0 12px 32px rgba(56, 39, 24, 0.07), 0 2px 6px rgba(56, 39, 24, 0.035);
+  --shadow-lg: 0 24px 60px rgba(43, 33, 24, 0.14), 0 6px 18px rgba(43, 33, 24, 0.06);
+
+  /* Layout */
+  --container-max: 1060px;
+  --container-narrow: 920px;
+  --nav-height: 70px;
+  --mobile-nav-height: 68px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-med: 260ms;
+}
+
+/* Base Reset */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  scroll-behavior: smooth;
+  background-color: var(--bg-canvas);
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: 1.55;
+  color: var(--ink-primary);
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(ellipse 85% 42% at 50% -10%, rgba(226, 168, 114, 0.17), transparent 72%),
+    radial-gradient(ellipse 50% 35% at 92% 8%, rgba(200, 90, 50, 0.055), transparent 65%);
+  background-repeat: no-repeat;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+h1, h2, h3, h4, p, ul, ol, figure {
+  margin: 0;
+}
+
+ul, ol {
+  padding: 0;
+  list-style: none;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Subtle warm scrollbars */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-canvas);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d9cbb8;
+  border-radius: 999px;
+  border: 2px solid var(--bg-canvas);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #c4b199;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

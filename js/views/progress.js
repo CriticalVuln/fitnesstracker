@@ -1,0 +1,499 @@
+/* ==========================================================================
+   Cadence — View: Progress (Secondary Training & Split Insights)
+   ========================================================================== */
+
+window.Cadence = window.Cadence || {};
+window.Cadence.Views = window.Cadence.Views || {};
+
+window.Cadence.Views.Progress = (function () {
+  const U = window.Cadence.Utils;
+  const Icons = window.Cadence.Icons;
+  const Store = window.Cadence.Store;
+  const Charts = window.Cadence.Charts;
+  const UI = window.Cadence.UI;
+
+  let period = '30'; // '30' | 'all'
+  let selectedExercise = '';
+  let selectedMetric = '1rm'; // '1rm' | 'weight' | 'volume' | 'duration' | 'distance'
+  let prSplitFilter = 'all';
+
+  function gatherExerciseCatalog(workouts) {
+    const map = new Map();
+    const sortedAsc = [...workouts].sort((a, b) => a.date.localeCompare(b.date));
+    for (const wk of sortedAsc) {
+      for (const ex of wk.exercises || []) {
+        const key = ex.name.trim().toLowerCase();
+        if (!map.has(key)) {
+          map.set(key, {
+            key,
+            name: ex.name.trim(),
+            split: wk.split,
+            type: ex.type || 'strength',
+            muscle: ex.muscle || '',
+            logs: []
+          });
+        }
+        map.get(key).logs.push({ date: wk.date, split: wk.split, sets: ex.sets || [] });
+      }
+    }
+    return [...map.values()];
+  }
+
+  function buildHeatmapHtml(weights, workouts) {
+    const today = U.todayKey();
+    const weightSet = new Set(weights.map(w => w.date));
+    const wkMap = {};
+    for (const wk of workouts) {
+      wkMap[wk.date] = wk.split;
+    }
+
+    // 12 weeks ending on the Sunday of this week
+    const thisWeek = U.getWeekDates(today);
+    const endSunday = thisWeek[6];
+    const startMonday = U.addDays(endSunday, -(12 * 7 - 1));
+    const cells = [];
+
+    for (let i = 0; i < 12 * 7; i++) {
+      const dk = U.addDays(startMonday, i);
+      const isFuture = dk > today;
+      const sp = wkMap[dk];
+      const weighed = weightSet.has(dk);
+      let cls = 'heatmap-cell';
+      if (isFuture) cls += ' is-future';
+      else if (sp) cls += ` lvl-${sp}`;
+      else if (weighed) cls += ' lvl-weigh';
+
+      const tipParts = [U.formatDateMedium(dk)];
+      if (sp) tipParts.push(`${U.SPLIT_META[sp].name} workout`);
+      if (weighed) tipParts.push('Weighed in');
+      if (!sp && !weighed && !isFuture) tipParts.push('Rest / no log');
+
+      cells.push(`<div class="${cls}" title="${U.escapeHtml(tipParts.join(' · '))}"></div>`);
+    }
+
+    return `
+      <div style="display:flex;gap:8px;align-items:flex-start;">
+        <div style="display:grid;grid-template-rows:repeat(7,15px);gap:4px;font-size:0.62rem;color:var(--ink-faint);line-height:15px;padding-right:2px;">
+          <span>M</span><span></span><span>W</span><span></span><span>F</span><span></span><span>S</span>
+        </div>
+        <div class="heatmap-wrap">
+          <div class="heatmap-grid">${cells.join('')}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  function computeWeeklyBars(workouts) {
+    const today = U.todayKey();
+    const thisWeekMon = U.getWeekDates(today)[0];
+    const weeks = [];
+    for (let i = 7; i >= 0; i--) {
+      const mon = U.addDays(thisWeekMon, -i * 7);
+      const sun = U.addDays(mon, 6);
+      const bySplit = { push: 0, pull: 0, legs: 0, core: 0 };
+      let total = 0;
+      for (const wk of workouts) {
+        if (wk.date >= mon && wk.date <= sun) {
+          const sets = (wk.exercises || []).reduce((s, ex) => s + (ex.sets ? ex.sets.length : 0), 0);
+          bySplit[wk.split] = (bySplit[wk.split] || 0) + sets;
+          total += sets;
+        }
+      }
+      const d = U.parseDateKey(mon);
+      const lbl = i === 0 ? 'This wk' : `${d.getMonth() + 1}/${d.getDate()}`;
+      weeks.push({ mon, label: lbl, bySplit, total });
+    }
+    return weeks;
+  }
+
+  function computeBalanceNote(counts) {
+    const vals = U.SPLIT_ORDER.map(sp => counts[sp] || 0);
+    const total = vals.reduce((a, b) => a + b, 0);
+    if (total < 4) return 'Complete a full 4-day cycle to see split balance insights.';
+    const max = Math.max(...vals);
+    const min = Math.min(...vals);
+    if (max - min <= 1) return 'Well-balanced rotation across all four splits.';
+    const lagging = U.SPLIT_ORDER.filter(sp => (counts[sp] || 0) === min).map(sp => U.SPLIT_META[sp].name);
+    return `${lagging.join(' & ')} ${lagging.length > 1 ? 'are' : 'is'} slightly behind (${min} vs ${max} sessions).`;
+  }
+
+  function render(mount) {
+    const state = Store.getState();
+    const { weights, workouts, settings } = state;
+    const unit = settings.unit;
+    const dUnit = U.distUnit(unit);
+    const today = U.todayKey();
+    const cutoff30 = U.addDays(today, -29);
+
+    const periodWorkouts = period === '30'
+      ? workouts.filter(w => w.date >= cutoff30)
+      : workouts;
+
+    const splitCounts = { push: 0, pull: 0, legs: 0, core: 0 };
+    let totalVolume = 0;
+    let totalSets = 0;
+    let totalCardioMin = 0;
+    for (const wk of periodWorkouts) {
+      if (splitCounts[wk.split] !== undefined) splitCounts[wk.split]++;
+      const st = U.summarizeWorkout(wk);
+      totalVolume += st.totalVolume;
+      totalSets += st.totalSets;
+      totalCardioMin += st.totalCardioMin;
+    }
+    const totalSessions = periodWorkouts.length;
+
+    const catalog = gatherExerciseCatalog(workouts);
+    if (!selectedExercise || !catalog.find(c => c.key === selectedExercise)) {
+      selectedExercise = catalog.length ? catalog[0].key : '';
+    }
+    const currentEx = catalog.find(c => c.key === selectedExercise) || null;
+
+    if (currentEx) {
+      if (currentEx.type === 'cardio' && !['duration', 'distance'].includes(selectedMetric)) {
+        selectedMetric = 'duration';
+      } else if (currentEx.type === 'timed') {
+        selectedMetric = 'duration';
+      } else if (currentEx.type === 'strength' && !['1rm', 'weight', 'volume'].includes(selectedMetric)) {
+        selectedMetric = '1rm';
+      }
+    }
+
+    // Build exercise progression series
+    let exPoints = [];
+    let metricLabel = 'Est. 1RM';
+    let metricUnit = unit;
+    if (currentEx) {
+      exPoints = currentEx.logs.map(log => {
+        if (currentEx.type === 'cardio') {
+          if (selectedMetric === 'distance') {
+            metricLabel = 'Distance';
+            metricUnit = dUnit;
+            const d = log.sets.reduce((s, x) => s + (Number(x.distance) || 0), 0);
+            return { date: log.date, value: U.round1(d), detail: log.sets[0] ? `${log.sets[0].durationMin || 0} min` : '' };
+          }
+          metricLabel = 'Duration';
+          metricUnit = 'min';
+          const mins = log.sets.reduce((s, x) => s + (Number(x.durationMin) || 0), 0);
+          return { date: log.date, value: U.round1(mins), detail: log.sets[0] && log.sets[0].note ? log.sets[0].note : '' };
+        }
+        if (currentEx.type === 'timed') {
+          metricLabel = 'Best hold';
+          metricUnit = 'sec';
+          const best = Math.max(0, ...log.sets.map(x => Number(x.durationSec) || 0));
+          return { date: log.date, value: best, detail: `${log.sets.length} sets (${log.sets.map(s => `${s.durationSec || 0}s`).join(', ')})` };
+        }
+        // strength
+        const hasWeight = log.sets.some(s => (Number(s.weight) || 0) > 0);
+        if (!hasWeight) {
+          metricLabel = 'Total reps';
+          metricUnit = 'reps';
+          const tr = log.sets.reduce((s, x) => s + (Number(x.reps) || 0), 0);
+          return { date: log.date, value: tr, detail: `Bodyweight · ${log.sets.map(s => s.reps || 0).join(', ')}` };
+        }
+        if (selectedMetric === 'weight') {
+          metricLabel = 'Top weight';
+          metricUnit = unit;
+          const topSet = log.sets.reduce((a, b) => (Number(b.weight) || 0) > (Number(a.weight) || 0) ? b : a, log.sets[0]);
+          return { date: log.date, value: U.roundHalf(Number(topSet.weight) || 0), detail: `Top set: ${U.fmtLift(topSet.weight)} ${unit} × ${topSet.reps}` };
+        }
+        if (selectedMetric === 'volume') {
+          metricLabel = 'Session volume';
+          metricUnit = unit;
+          const vol = Math.round(log.sets.reduce((s, x) => s + (Number(x.weight) || 0) * (Number(x.reps) || 0), 0));
+          return { date: log.date, value: vol, detail: `${log.sets.length} working sets` };
+        }
+        metricLabel = 'Est. 1RM';
+        metricUnit = unit;
+        let bestRm = 0;
+        let bestSet = log.sets[0];
+        for (const s of log.sets) {
+          const rm = U.estimate1RM(s.weight, s.reps);
+          if (rm > bestRm) { bestRm = rm; bestSet = s; }
+        }
+        return {
+          date: log.date,
+          value: U.round1(bestRm),
+          detail: bestSet ? `Best set: ${U.fmtLift(bestSet.weight)} ${unit} × ${bestSet.reps}` : ''
+        };
+      });
+    }
+
+    const exDelta = exPoints.length >= 2
+      ? U.round1(exPoints[exPoints.length - 1].value - exPoints[0].value)
+      : null;
+
+    // Personal Records rows
+    const prRows = catalog
+      .filter(c => prSplitFilter === 'all' || c.split === prSplitFilter)
+      .map(c => {
+        let bestText = '—';
+        let bestDate = '';
+        let bestScore = -1;
+        for (const log of c.logs) {
+          for (const s of log.sets) {
+            if (c.type === 'cardio') {
+              const sc = Number(s.durationMin) || 0;
+              if (sc >= bestScore) {
+                bestScore = sc;
+                bestDate = log.date;
+                bestText = `${sc} min${s.distance ? ` · ${U.round1(Number(s.distance))} ${dUnit}` : ''}`;
+              }
+            } else if (c.type === 'timed') {
+              const sc = Number(s.durationSec) || 0;
+              if (sc >= bestScore) {
+                bestScore = sc;
+                bestDate = log.date;
+                bestText = `${sc} sec hold`;
+              }
+            } else {
+              const w = Number(s.weight) || 0;
+              const r = Number(s.reps) || 0;
+              const sc = w > 0 ? U.estimate1RM(w, r) : r;
+              if (sc >= bestScore) {
+                bestScore = sc;
+                bestDate = log.date;
+                bestText = w > 0 ? `${U.fmtLift(w)} ${unit} × ${r} (est. ${Math.round(sc)})` : `BW × ${r} reps`;
+              }
+            }
+          }
+        }
+        return { name: c.name, split: c.split, muscle: c.muscle, sessions: c.logs.length, bestText, bestDate };
+      });
+
+    const weeklyBars = computeWeeklyBars(workouts);
+
+    mount.innerHTML = `
+      <div class="page-view stack-md">
+        <header class="page-header">
+          <div>
+            <div class="page-eyebrow">Secondary insights</div>
+            <h1 class="page-title">Training <em>progress</em></h1>
+            <p class="page-subtitle">Split balance, strength trends, and consistency over time.</p>
+          </div>
+          <div class="page-actions">
+            <div class="segmented" role="group" aria-label="Summary period">
+              <button type="button" class="${period === '30' ? 'is-active' : ''}" data-period="30">Last 30 days</button>
+              <button type="button" class="${period === 'all' ? 'is-active' : ''}" data-period="all">All time</button>
+            </div>
+          </div>
+        </header>
+
+        <!-- Summary Row -->
+        <section class="grid-4">
+          <div class="stat-card">
+            <div class="stat-label">Sessions completed</div>
+            <div class="stat-value tabular">${totalSessions}</div>
+            <div class="stat-meta">${period === '30' ? 'In last 30 days' : 'Total logged'}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Working sets</div>
+            <div class="stat-value tabular">${U.fmtNumber(totalSets)}</div>
+            <div class="stat-meta">${totalSessions ? `~${Math.round(totalSets / totalSessions)} sets / session` : '—'}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Lifted volume</div>
+            <div class="stat-value tabular">${totalVolume >= 1000 ? `${(totalVolume / 1000).toFixed(1)}k` : U.fmtNumber(totalVolume)}<span class="unit">${U.escapeHtml(unit)}</span></div>
+            <div class="stat-meta">Weight × reps</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Cardio logged</div>
+            <div class="stat-value tabular">${U.round1(totalCardioMin)}<span class="unit">min</span></div>
+            <div class="stat-meta">From Core / Cardio days</div>
+          </div>
+        </section>
+
+        <!-- Split Balance + Weekly Volume Bars -->
+        <div class="grid-asymmetric-rev">
+          <section class="card">
+            <div class="card-header">
+              <h2 class="card-title">Split balance</h2>
+            </div>
+            <div class="donut-layout">
+              <div id="split-donut-mount"></div>
+              <div class="donut-legend">
+                ${U.SPLIT_ORDER.map(sp => {
+                  const m = U.SPLIT_META[sp];
+                  const cnt = splitCounts[sp] || 0;
+                  const pct = totalSessions ? Math.round((cnt / totalSessions) * 100) : 0;
+                  return `
+                    <div class="donut-row">
+                      <span style="display:inline-flex;align-items:center;gap:8px;font-weight:500;">
+                        <span style="width:9px;height:9px;border-radius:3px;background:${m.color};"></span>
+                        ${U.escapeHtml(m.name)}
+                      </span>
+                      <span class="tabular" style="font-size:var(--text-xs);color:var(--ink-secondary);">
+                        <strong style="color:var(--ink-primary);font-size:var(--text-sm);">${cnt}</strong> (${pct}%)
+                      </span>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+            <p style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border-hairline);font-size:var(--text-xs);color:var(--ink-secondary);">
+              ${U.escapeHtml(computeBalanceNote(splitCounts))}
+            </p>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Weekly working sets</h2>
+                <div style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:2px;">Last 8 weeks stacked by split</div>
+              </div>
+            </div>
+            <div id="weekly-bars-mount"></div>
+          </section>
+        </div>
+
+        <!-- 12-Week Consistency Heatmap -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">12-week rhythm</h2>
+              <div style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:2px;">Every weigh-in and workout across your calendar</div>
+            </div>
+            <div class="chart-legend" style="font-size:0.7rem;">
+              <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;background:#e8ceb3;"></span>Weigh-in</span>
+              <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;background:var(--split-push);"></span>Push</span>
+              <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;background:var(--split-pull);"></span>Pull</span>
+              <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;background:var(--split-legs);"></span>Legs</span>
+              <span class="legend-item"><span style="width:10px;height:10px;border-radius:3px;background:var(--split-core);"></span>Core</span>
+            </div>
+          </div>
+          ${buildHeatmapHtml(weights, workouts)}
+        </section>
+
+        <!-- Exercise Progression Explorer -->
+        <section class="card">
+          <div class="card-header">
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+              <h2 class="card-title">Exercise trend</h2>
+              ${currentEx && exDelta !== null ? `
+                <span class="badge ${exDelta >= 0 ? 'badge-olive' : 'badge-neutral'} tabular">
+                  ${U.fmtSigned(exDelta, metricUnit, Number.isInteger(exDelta) ? 0 : 1)} since first log
+                </span>
+              ` : ''}
+            </div>
+            ${catalog.length ? `
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <select id="prog-ex-select" class="select" style="width:auto;min-width:210px;padding:7px 12px;" aria-label="Select exercise">
+                  ${U.SPLIT_ORDER.map(sp => {
+                    const group = catalog.filter(c => c.split === sp);
+                    if (!group.length) return '';
+                    return `
+                      <optgroup label="${U.escapeHtml(U.SPLIT_META[sp].name)}">
+                        ${group.map(c => `<option value="${U.escapeHtml(c.key)}" ${c.key === selectedExercise ? 'selected' : ''}>${U.escapeHtml(c.name)}</option>`).join('')}
+                      </optgroup>
+                    `;
+                  }).join('')}
+                </select>
+                ${currentEx && currentEx.type === 'strength' && currentEx.logs.some(l => l.sets.some(s => Number(s.weight) > 0)) ? `
+                  <div class="segmented">
+                    <button type="button" class="${selectedMetric === '1rm' ? 'is-active' : ''}" data-metric="1rm">Est. 1RM</button>
+                    <button type="button" class="${selectedMetric === 'weight' ? 'is-active' : ''}" data-metric="weight">Weight</button>
+                    <button type="button" class="${selectedMetric === 'volume' ? 'is-active' : ''}" data-metric="volume">Volume</button>
+                  </div>
+                ` : currentEx && currentEx.type === 'cardio' ? `
+                  <div class="segmented">
+                    <button type="button" class="${selectedMetric === 'duration' ? 'is-active' : ''}" data-metric="duration">Minutes</button>
+                    <button type="button" class="${selectedMetric === 'distance' ? 'is-active' : ''}" data-metric="distance">${U.escapeHtml(dUnit.toUpperCase())}</button>
+                  </div>
+                ` : ''}
+              </div>
+            ` : ''}
+          </div>
+          <div id="exercise-chart-mount"></div>
+        </section>
+
+        <!-- Personal Records -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Personal bests</h2>
+              <div style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:2px;">Highest recorded set per exercise</div>
+            </div>
+            <div class="segmented">
+              <button type="button" class="${prSplitFilter === 'all' ? 'is-active' : ''}" data-pr-filter="all">All</button>
+              ${U.SPLIT_ORDER.map(sp => `
+                <button type="button" class="${prSplitFilter === sp ? 'is-active' : ''}" data-pr-filter="${sp}">${U.escapeHtml(sp === 'core' ? 'Core' : U.SPLIT_META[sp].name)}</button>
+              `).join('')}
+            </div>
+          </div>
+          ${prRows.length === 0 ? `
+            <div class="empty-state" style="padding:28px;">
+              <div class="empty-state-icon">${Icons.trend}</div>
+              <div style="font-size:var(--text-sm);">Log workouts to build your personal records list.</div>
+            </div>
+          ` : `
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Exercise</th>
+                    <th>Split</th>
+                    <th>Best mark</th>
+                    <th class="th-right">Sessions</th>
+                    <th class="th-right">Achieved</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${prRows.map(r => `
+                    <tr>
+                      <td>
+                        <div style="font-weight:600;">${U.escapeHtml(r.name)}</div>
+                        ${r.muscle ? `<div style="font-size:0.7rem;color:var(--ink-muted);">${U.escapeHtml(r.muscle)}</div>` : ''}
+                      </td>
+                      <td>${UI.splitBadgeHtml(r.split)}</td>
+                      <td class="tabular" style="font-weight:600;">${U.escapeHtml(r.bestText)}</td>
+                      <td class="td-right tabular" style="color:var(--ink-secondary);">${r.sessions}</td>
+                      <td class="td-right" style="font-size:var(--text-xs);color:var(--ink-muted);">${r.bestDate ? U.escapeHtml(U.formatDateShort(r.bestDate)) : '—'}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          `}
+        </section>
+      </div>
+    `;
+
+    Charts.renderSplitDonut(mount.querySelector('#split-donut-mount'), splitCounts);
+    Charts.renderWeeklyBarsChart(mount.querySelector('#weekly-bars-mount'), weeklyBars);
+    Charts.renderExerciseChart(mount.querySelector('#exercise-chart-mount'), exPoints, {
+      color: currentEx ? U.SPLIT_META[currentEx.split].color : '#c85a32',
+      unitLabel: metricUnit,
+      metricLabel
+    });
+
+    mount.querySelectorAll('[data-period]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        period = btn.getAttribute('data-period');
+        render(mount);
+      });
+    });
+
+    const exSel = mount.querySelector('#prog-ex-select');
+    if (exSel) {
+      exSel.addEventListener('change', () => {
+        selectedExercise = exSel.value;
+        render(mount);
+      });
+    }
+
+    mount.querySelectorAll('[data-metric]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        selectedMetric = btn.getAttribute('data-metric');
+        render(mount);
+      });
+    });
+
+    mount.querySelectorAll('[data-pr-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        prSplitFilter = btn.getAttribute('data-pr-filter');
+        render(mount);
+      });
+    });
+  }
+
+  return { render };
+})();

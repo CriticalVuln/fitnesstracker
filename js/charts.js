@@ -474,6 +474,236 @@ window.Cadence.Charts = (function () {
     });
   }
 
+  /* ---- 2b. Dual-Series Trend Chart (e.g. Weight & Reps Over Time) ---- */
+  function renderDualTrendChart(container, points, {
+    primaryColor = '#c85a32',
+    secondaryColor = '#637348',
+    primaryLabel = 'Weight',
+    primaryUnit = 'lbs',
+    secondaryLabel = 'Reps',
+    secondaryUnit = 'reps',
+    showPrimary = true,
+    showSecondary = true,
+    emptyMessage = 'Log at least one completed set of this exercise to view its trend.'
+  } = {}) {
+    if (!container) return;
+    if (!points || !points.length) {
+      container.innerHTML = `<div class="empty-state" style="padding:40px 16px;"><span style="font-size:var(--text-sm);">${U.escapeHtml(emptyMessage)}</span></div>`;
+      return;
+    }
+
+    const hasSecondaryData = points.some(p => p.secondary !== null && p.secondary !== undefined && Number.isFinite(p.secondary));
+    const drawSecondary = Boolean(showSecondary && hasSecondaryData);
+    const drawPrimary = Boolean(showPrimary || !drawSecondary);
+
+    const W = 760;
+    const H = 258;
+    const pad = { top: 26, right: drawSecondary ? 54 : 24, bottom: 34, left: 56 };
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+
+    // Primary Y scale (left)
+    const pVals = points.map(p => Number(p.primary) || 0);
+    let pMin = Math.min(...pVals);
+    let pMax = Math.max(...pVals);
+    if (pMax - pMin < 1) {
+      pMin = Math.max(0, pMin - (pMax > 20 ? 5 : 2));
+      pMax += (pMax > 20 ? 5 : 2);
+    } else {
+      const m = (pMax - pMin) * 0.2;
+      pMin = Math.max(0, pMin - m);
+      pMax += m;
+    }
+    const pAxis = niceTicks(pMin, pMax, 4);
+
+    // Secondary Y scale (right)
+    let sAxis = null;
+    if (drawSecondary) {
+      const sVals = points.filter(p => Number.isFinite(p.secondary)).map(p => p.secondary);
+      let sMin = Math.min(...sVals);
+      let sMax = Math.max(...sVals);
+      if (sMax - sMin < 1) {
+        sMin = Math.max(0, sMin - 2);
+        sMax += 2;
+      } else {
+        const m = (sMax - sMin) * 0.24;
+        sMin = Math.max(0, sMin - m);
+        sMax += m;
+      }
+      sAxis = niceTicks(sMin, sMax, 4);
+    }
+
+    const xOfIdx = (idx) => (points.length === 1
+      ? pad.left + plotW / 2
+      : pad.left + (idx / (points.length - 1)) * plotW);
+    const yOfP = (v) => pad.top + ((pAxis.hi - v) / Math.max(0.001, pAxis.hi - pAxis.lo)) * plotH;
+    const yOfS = (v) => pad.top + ((sAxis.hi - v) / Math.max(0.001, sAxis.hi - sAxis.lo)) * plotH;
+
+    const pPts = points.map((p, i) => ({ x: xOfIdx(i), y: yOfP(Number(p.primary) || 0), data: p, idx: i }));
+    const sPts = drawSecondary
+      ? points.map((p, i) => (Number.isFinite(p.secondary)
+          ? { x: xOfIdx(i), y: yOfS(p.secondary), data: p, idx: i }
+          : null)).filter(Boolean)
+      : [];
+
+    const pLine = monotonePath(pPts);
+    const pArea = pPts.length >= 2
+      ? `${pLine} L ${pPts[pPts.length - 1].x.toFixed(1)} ${(pad.top + plotH).toFixed(1)} L ${pPts[0].x.toFixed(1)} ${(pad.top + plotH).toFixed(1)} Z`
+      : '';
+    const sLine = sPts.length >= 2 ? monotonePath(sPts) : '';
+    const gradId = `dgrad_${Math.random().toString(36).slice(2, 7)}`;
+    const labelStep = Math.max(1, Math.ceil(points.length / 6));
+    const fmtTick = (t) => (t >= 1000 ? `${(t / 1000).toFixed(1)}k` : (Number.isInteger(t) ? t : t.toFixed(1)));
+
+    const gridTicks = drawPrimary ? pAxis.ticks : sAxis.ticks;
+    const yOfGrid = drawPrimary ? yOfP : yOfS;
+
+    container.innerHTML = `
+      <div class="chart-shell">
+        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${U.escapeHtml(primaryLabel)} and ${U.escapeHtml(secondaryLabel)} trend chart">
+          <defs>
+            <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="${primaryColor}" stop-opacity="0.16" />
+              <stop offset="100%" stop-color="${primaryColor}" stop-opacity="0" />
+            </linearGradient>
+          </defs>
+
+          ${drawPrimary ? `
+            <text x="${pad.left - 10}" y="${pad.top - 10}" text-anchor="end" fill="${primaryColor}"
+              font-size="9.5" font-weight="700" letter-spacing="0.06em" style="text-transform:uppercase;">${U.escapeHtml(primaryUnit)}</text>
+          ` : ''}
+          ${drawSecondary ? `
+            <text x="${pad.left + plotW + 10}" y="${pad.top - 10}" text-anchor="start" fill="${secondaryColor}"
+              font-size="9.5" font-weight="700" letter-spacing="0.06em" style="text-transform:uppercase;">${U.escapeHtml(secondaryUnit)}</text>
+          ` : ''}
+
+          ${gridTicks.map(t => {
+            const y = yOfGrid(t);
+            return `<line x1="${pad.left}" x2="${pad.left + plotW}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#ebe1d2" stroke-width="1" />`;
+          }).join('')}
+
+          ${drawPrimary ? pAxis.ticks.map(t => {
+            const y = yOfP(t);
+            return `<text x="${pad.left - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#8c7b6b" font-size="10.8" style="font-variant-numeric:tabular-nums;">${fmtTick(t)}</text>`;
+          }).join('') : ''}
+
+          ${drawSecondary ? sAxis.ticks.map(t => {
+            const y = yOfS(t);
+            return `<text x="${pad.left + plotW + 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="start" fill="${secondaryColor}" opacity="0.82" font-size="10.5" style="font-variant-numeric:tabular-nums;">${fmtTick(t)}</text>`;
+          }).join('') : ''}
+
+          ${drawPrimary && pArea ? `<path d="${pArea}" fill="url(#${gradId})" />` : ''}
+
+          ${drawSecondary && sLine ? `
+            <path d="${sLine}" fill="none" stroke="${secondaryColor}" stroke-width="2" stroke-dasharray="5 4" stroke-linecap="round" opacity="0.88" />
+          ` : ''}
+
+          ${drawPrimary && pPts.length >= 2 ? `
+            <path d="${pLine}" fill="none" stroke="${primaryColor}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+          ` : ''}
+
+          ${drawSecondary ? sPts.map(p => `
+            <rect x="${(p.x - 3.3).toFixed(1)}" y="${(p.y - 3.3).toFixed(1)}" width="6.6" height="6.6" rx="1.5"
+              transform="rotate(45 ${p.x.toFixed(1)} ${p.y.toFixed(1)})"
+              fill="#fffdf9" stroke="${secondaryColor}" stroke-width="1.8" />
+          `).join('') : ''}
+
+          ${drawPrimary ? pPts.map(p => `
+            <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${points.length > 28 ? 3.2 : 4.4}"
+              fill="#fffdf9" stroke="${primaryColor}" stroke-width="2.2" />
+          `).join('') : ''}
+
+          ${pPts.map((p, i) => {
+            if (i !== 0 && i !== pPts.length - 1 && i % labelStep !== 0) return '';
+            return `<text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === pPts.length - 1 ? 'end' : 'middle'}" fill="#8c7b6b" font-size="10.5">${U.escapeHtml(U.formatDateShort(p.data.date))}</text>`;
+          }).join('')}
+
+          <line class="ch-crosshair" x1="0" x2="0" y1="${pad.top}" y2="${pad.top + plotH}" stroke="#8c7b6b" stroke-width="1.2" stroke-dasharray="3 3" opacity="0" />
+          <circle class="ch-hover-s" cx="0" cy="0" r="5" fill="${secondaryColor}" stroke="#fffdf9" stroke-width="2" opacity="0" />
+          <circle class="ch-hover-p" cx="0" cy="0" r="6.2" fill="${primaryColor}" stroke="#fffdf9" stroke-width="2.4" opacity="0" />
+          <rect class="ch-overlay" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" fill="transparent" style="cursor:crosshair;" />
+        </svg>
+        <div class="chart-tooltip" role="tooltip"></div>
+      </div>
+    `;
+
+    const shell = container.querySelector('.chart-shell');
+    const svg = shell.querySelector('svg');
+    const overlay = svg.querySelector('.ch-overlay');
+    const crosshair = svg.querySelector('.ch-crosshair');
+    const hoverP = svg.querySelector('.ch-hover-p');
+    const hoverS = svg.querySelector('.ch-hover-s');
+    const tooltip = shell.querySelector('.chart-tooltip');
+
+    const sByIdx = new Map(sPts.map(pt => [pt.idx, pt]));
+
+    function onMove(clientX) {
+      const rect = svg.getBoundingClientRect();
+      const svgX = ((clientX - rect.left) / rect.width) * W;
+      let nearest = pPts[0];
+      let best = Infinity;
+      for (const p of pPts) {
+        const d = Math.abs(p.x - svgX);
+        if (d < best) { best = d; nearest = p; }
+      }
+      if (!nearest) return;
+
+      crosshair.setAttribute('x1', nearest.x.toFixed(1));
+      crosshair.setAttribute('x2', nearest.x.toFixed(1));
+      crosshair.setAttribute('opacity', '0.55');
+
+      if (drawPrimary) {
+        hoverP.setAttribute('cx', nearest.x.toFixed(1));
+        hoverP.setAttribute('cy', nearest.y.toFixed(1));
+        hoverP.setAttribute('opacity', '1');
+      } else {
+        hoverP.setAttribute('opacity', '0');
+      }
+
+      const sp = sByIdx.get(nearest.idx);
+      if (drawSecondary && sp) {
+        hoverS.setAttribute('cx', sp.x.toFixed(1));
+        hoverS.setAttribute('cy', sp.y.toFixed(1));
+        hoverS.setAttribute('opacity', '1');
+      } else {
+        hoverS.setAttribute('opacity', '0');
+      }
+
+      const d = nearest.data;
+      const rowsHtml = (d.tooltipRows || []).map(r => `
+        <div class="chart-tooltip-row">
+          <span>${U.escapeHtml(r.label)}</span>
+          ${r.bold ? `<strong class="tabular">${U.escapeHtml(r.value)}</strong>` : `<span class="tabular">${U.escapeHtml(r.value)}</span>`}
+        </div>
+      `).join('');
+
+      tooltip.innerHTML = `
+        <div class="chart-tooltip-date">${U.escapeHtml(U.formatDateMedium(d.date))}</div>
+        ${rowsHtml}
+        ${d.note ? `<div class="chart-tooltip-note" style="font-style:normal;">${U.escapeHtml(d.note)}</div>` : ''}
+      `;
+      tooltip.classList.add('is-visible');
+
+      const anchorY = drawPrimary ? nearest.y : (sp ? sp.y : nearest.y);
+      const pxX = (nearest.x / W) * rect.width;
+      const pxY = (anchorY / H) * rect.height;
+      tooltip.style.left = `${Math.max(102, Math.min(rect.width - 102, pxX))}px`;
+      tooltip.style.top = `${Math.max(12, pxY - 14)}px`;
+      tooltip.style.transform = pxY < 105 ? 'translate(-50%, 16px)' : 'translate(-50%, -100%)';
+    }
+
+    function hide() {
+      crosshair.setAttribute('opacity', '0');
+      hoverP.setAttribute('opacity', '0');
+      hoverS.setAttribute('opacity', '0');
+      tooltip.classList.remove('is-visible');
+    }
+
+    overlay.addEventListener('pointermove', e => onMove(e.clientX));
+    overlay.addEventListener('pointerdown', e => onMove(e.clientX));
+    overlay.addEventListener('pointerleave', hide);
+  }
+
   /* ---- 3. Stacked Weekly Sets Bar Chart (PPL + Core/Cardio) ---- */
   function renderWeeklyBarsChart(container, weeks) {
     if (!container) return;
@@ -576,6 +806,7 @@ window.Cadence.Charts = (function () {
   return {
     renderWeightChart,
     renderExerciseChart,
+    renderDualTrendChart,
     renderWeeklyBarsChart,
     renderSplitDonut
   };

@@ -708,7 +708,7 @@ window.Cadence.Views.Progress = (function () {
                   ${prRows.map(r => `
                     <tr>
                       <td>
-                        <div style="font-weight:600;">${U.escapeHtml(r.name)}</div>
+                        <div><a href="#/exercises?name=${encodeURIComponent(r.name)}" class="ex-table-link">${U.escapeHtml(r.name)}</a></div>
                         ${r.muscle ? `<div style="font-size:0.7rem;color:var(--ink-muted);">${U.escapeHtml(r.muscle)}</div>` : ''}
                       </td>
                       <td>${UI.splitBadgeHtml(r.split)}</td>

@@ -17,6 +17,160 @@ window.Cadence.Views.Today = (function () {
   let showNoteInput = false;
   let userExpanded = false;
   let userMinimized = false;
+  let weightRangeDays = 14; // 14 | 30 | 90 | 'all'
+  let showWeightTrend = true;
+  let showWeightPace = true;
+  let showWeightRaw = true;
+
+  function openWeighInEditorModal(existingEntry = null, onDone = null) {
+    const state = Store.getState();
+    const unit = state.settings.unit;
+    const latest = state.weights.length ? state.weights[state.weights.length - 1] : null;
+    const defWeight = existingEntry ? existingEntry.weight : (latest ? latest.weight : state.goal.startWeight);
+    const defDate = existingEntry ? existingEntry.date : U.todayKey();
+    const defTime = existingEntry ? (existingEntry.timeOfDay || 'morning') : 'morning';
+    const defNote = existingEntry ? (existingEntry.note || '') : '';
+
+    UI.openModal({
+      title: existingEntry ? 'Edit weigh-in' : 'Add weigh-in',
+      maxWidth: 440,
+      bodyHtml: `
+        <form id="modal-weight-form" class="stack-sm">
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label" for="mw-date">Date</label>
+              <input type="date" id="mw-date" class="input" value="${U.escapeHtml(defDate)}" required />
+            </div>
+            <div class="field">
+              <label class="field-label" for="mw-weight">Weight</label>
+              <div class="input-with-unit">
+                <input type="number" step="0.1" min="20" max="999" id="mw-weight" class="input tabular" value="${U.fmtWeight(defWeight)}" required />
+                <span class="input-unit-tag">${U.escapeHtml(unit)}</span>
+              </div>
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="mw-time">Time of day</label>
+            <select id="mw-time" class="select">
+              <option value="morning" ${defTime === 'morning' ? 'selected' : ''}>Morning (fasted)</option>
+              <option value="afternoon" ${defTime === 'afternoon' ? 'selected' : ''}>Afternoon</option>
+              <option value="evening" ${defTime === 'evening' ? 'selected' : ''}>Evening</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field-label" for="mw-note">Note (optional)</label>
+            <input type="text" id="mw-note" class="input" maxlength="100" placeholder="e.g. Good sleep, salty dinner, post-leg day..." value="${U.escapeHtml(defNote)}" />
+          </div>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="btn btn-secondary" data-modal-close>Cancel</button>
+        <button type="submit" form="modal-weight-form" class="btn btn-primary">${existingEntry ? 'Save changes' : 'Save weigh-in'}</button>
+      `,
+      onMount(card, close) {
+        const wInput = card.querySelector('#mw-weight');
+        wInput.focus();
+        wInput.select();
+        card.querySelector('#modal-weight-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const date = card.querySelector('#mw-date').value;
+          const weight = parseFloat(wInput.value);
+          const timeOfDay = card.querySelector('#mw-time').value;
+          const note = card.querySelector('#mw-note').value;
+          if (!date || !Number.isFinite(weight) || weight < 20 || weight > 999) return;
+          Store.upsertWeight({
+            id: existingEntry ? existingEntry.id : null,
+            date,
+            weight,
+            timeOfDay,
+            note
+          });
+          close();
+          UI.toast(existingEntry ? 'Weigh-in updated' : `Logged ${U.fmtWeight(weight)} ${unit}`);
+          if (onDone) onDone();
+        });
+      }
+    });
+  }
+
+  function openWeightHistoryModal() {
+    const state = Store.getState();
+    const { goal, settings, weights } = state;
+    const unit = settings.unit;
+    const today = U.todayKey();
+    const summary = U.computeGoalSummary(weights, goal, unit);
+    const rows = [...summary.series].reverse();
+
+    UI.openModal({
+      title: `Past weigh-ins (${rows.length})`,
+      maxWidth: 560,
+      bodyHtml: rows.length === 0
+        ? `<div class="empty-state" style="padding:28px 12px;"><div style="font-size:var(--text-sm);">No weigh-ins logged yet.</div></div>`
+        : `
+          <div class="stack-xs">
+            ${rows.map(e => `
+              <div class="weight-log-row">
+                <div style="min-width:0;flex:1;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <strong style="font-size:var(--text-sm);color:var(--ink-primary);">${U.escapeHtml(U.formatDateMedium(e.date))}</strong>
+                    <span class="tabular" style="font-weight:700;font-size:var(--text-sm);color:var(--accent-active);">${U.fmtWeight(e.weight)} ${U.escapeHtml(unit)}</span>
+                    ${e.dayDelta !== null ? `<span class="tabular" style="font-size:0.72rem;color:var(--ink-muted);">(${U.fmtSigned(e.dayDelta)})</span>` : ''}
+                  </div>
+                  <div style="font-size:0.72rem;color:var(--ink-muted);margin-top:2px;">
+                    Trend ${U.fmtWeight(e.trend)} ${U.escapeHtml(unit)}${e.timeOfDay ? ` · ${U.escapeHtml(e.timeOfDay)}` : ''}${e.note ? ` · ${U.escapeHtml(e.note)}` : ''}
+                  </div>
+                </div>
+                <div style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">
+                  <button type="button" class="btn-icon" data-wh-edit="${e.id}" aria-label="Edit entry">${Icons.edit}</button>
+                  <button type="button" class="btn-icon is-danger" data-wh-del="${e.id}" aria-label="Delete entry">${Icons.trash}</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `,
+      footerHtml: `
+        <button type="button" class="btn btn-ghost btn-sm" data-wh-csv style="margin-right:auto;">${Icons.download} Export CSV</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-wh-add>${Icons.plus} Add date</button>
+        <button type="button" class="btn btn-primary btn-sm" data-modal-close>Done</button>
+      `,
+      onMount(card, close) {
+        card.querySelector('[data-wh-csv]').addEventListener('click', () => {
+          UI.triggerDownload(`cadence-weights-${today}.csv`, Store.exportWeightsCsv(), 'text/csv;charset=utf-8;');
+          UI.toast('Exported weight log CSV', 'download');
+        });
+        card.querySelector('[data-wh-add]').addEventListener('click', () => {
+          close();
+          openWeighInEditorModal(null, () => openWeightHistoryModal());
+        });
+        card.querySelectorAll('[data-wh-edit]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const entry = Store.getState().weights.find(w => w.id === btn.getAttribute('data-wh-edit'));
+            if (!entry) return;
+            close();
+            openWeighInEditorModal(entry, () => openWeightHistoryModal());
+          });
+        });
+        card.querySelectorAll('[data-wh-del]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-wh-del');
+            const entry = Store.getState().weights.find(w => w.id === id);
+            if (!entry) return;
+            close();
+            UI.confirmDialog({
+              title: 'Delete weigh-in?',
+              message: `Remove ${U.fmtWeight(entry.weight)} ${unit} from ${U.formatDateMedium(entry.date)}?`,
+              confirmLabel: 'Delete',
+              danger: true,
+              onConfirm() {
+                Store.deleteWeight(id);
+                UI.toast('Weigh-in deleted', 'trash');
+              }
+            });
+          });
+        });
+      }
+    });
+  }
 
   function computeDraftElapsed(d) {
     if (!d) return 0;
@@ -387,21 +541,57 @@ window.Cadence.Views.Today = (function () {
           </div>
         </section>
 
-        <!-- Clean 14-Day Weight Snapshot -->
-        <section class="card" aria-label="14 day weight trend">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title">14-day weight trend</h2>
-              <div class="chart-legend" style="margin-top:6px;">
-                <span class="legend-item"><span class="legend-line" style="background:var(--accent);"></span>7-day trend</span>
-                <span class="legend-item"><span class="legend-line is-dashed"></span>Goal pace</span>
-                <span class="legend-item"><span class="legend-dot" style="border:2px solid var(--accent);background:var(--bg-surface);"></span>Daily weigh-in</span>
+        <!-- Interactive Body Weight Trend Chart (14D / 30D / 90D / All) -->
+        ${(() => {
+          const rangeSeries = weightRangeDays === 'all'
+            ? summary.series
+            : summary.series.filter(e => e.date >= U.addDays(today, -(weightRangeDays - 1)));
+          const pool = rangeSeries.length ? rangeSeries : summary.series;
+          const lowEntry = pool.length ? pool.reduce((a, b) => (b.weight < a.weight ? b : a)) : null;
+          const highEntry = pool.length ? pool.reduce((a, b) => (b.weight > a.weight ? b : a)) : null;
+          const bmi = settings.showBmi && settings.height && summary.hasData
+            ? U.computeBMI(summary.currentWeight, Number(settings.height), unit)
+            : null;
+          return `
+            <section class="card" aria-label="Body weight trend">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Weight trend</h2>
+                  <div class="chart-legend" role="group" aria-label="Toggle chart layers" style="margin-top:6px;">
+                    <button type="button" class="legend-toggle ${showWeightTrend ? '' : 'is-off'}" data-wlayer="trend">
+                      <span class="legend-line" style="background:var(--accent);"></span>7-day trend
+                    </button>
+                    <button type="button" class="legend-toggle ${showWeightPace ? '' : 'is-off'}" data-wlayer="pace">
+                      <span class="legend-line is-dashed"></span>Goal pace
+                    </button>
+                    <button type="button" class="legend-toggle ${showWeightRaw ? '' : 'is-off'}" data-wlayer="raw">
+                      <span class="legend-dot" style="border:2px solid var(--accent);background:var(--bg-surface);"></span>Daily weigh-in
+                    </button>
+                  </div>
+                </div>
+                <div class="segmented" role="group" aria-label="Weight chart date range">
+                  ${[
+                    { k: 14, lbl: '14D' },
+                    { k: 30, lbl: '30D' },
+                    { k: 90, lbl: '90D' },
+                    { k: 'all', lbl: 'All' }
+                  ].map(opt => `
+                    <button type="button" class="${weightRangeDays === opt.k ? 'is-active' : ''}" data-wrange="${opt.k}">${opt.lbl}</button>
+                  `).join('')}
+                </div>
               </div>
-            </div>
-            <a href="#/weight" class="card-link">Full weight log ${Icons.arrowRight}</a>
-          </div>
-          <div id="today-weight-chart"></div>
-        </section>
+              <div id="today-weight-chart"></div>
+              <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border-hairline);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 14px;font-size:var(--text-xs);color:var(--ink-secondary);">
+                <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;" class="tabular">
+                  ${lowEntry ? `<span>Low: <strong style="color:var(--ink-primary);">${U.fmtWeight(lowEntry.weight)} ${U.escapeHtml(unit)}</strong> (${U.escapeHtml(U.formatDateShort(lowEntry.date))})</span>` : '<span>Hover or tap chart to inspect any day</span>'}
+                  ${highEntry ? `<span>High: <strong style="color:var(--ink-primary);">${U.fmtWeight(highEntry.weight)} ${U.escapeHtml(unit)}</strong> (${U.escapeHtml(U.formatDateShort(highEntry.date))})</span>` : ''}
+                  ${bmi !== null ? `<span>BMI: <strong style="color:var(--ink-primary);">${bmi.toFixed(1)}</strong></span>` : ''}
+                </div>
+                <button type="button" class="card-link" id="btn-open-weight-log" style="font-size:var(--text-xs);">Past weigh-ins (${summary.series.length}) ${Icons.arrowRight}</button>
+              </div>
+            </section>
+          `;
+        })()}
 
         <!-- #2 Priority: Inline Workout Tracker Card + Quiet Walks/Runs Strip -->
         <div class="stack-sm">
@@ -613,17 +803,41 @@ window.Cadence.Views.Today = (function () {
       </div>
     `;
 
-    // Render 14-day compact SVG chart
+    // Render interactive weight SVG chart for chosen interval
     Charts.renderWeightChart(mount.querySelector('#today-weight-chart'), {
       series: summary.series,
       goal,
       unit,
-      rangeDays: 14,
+      rangeDays: weightRangeDays,
       compact: true,
-      showTrend: true,
-      showPace: true,
-      showRaw: true
+      showTrend: showWeightTrend,
+      showPace: showWeightPace,
+      showRaw: showWeightRaw
     });
+
+    mount.querySelectorAll('[data-wrange]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const val = btn.getAttribute('data-wrange');
+        weightRangeDays = val === 'all' ? 'all' : Number(val);
+        render(mount, app);
+      });
+    });
+
+    mount.querySelectorAll('[data-wlayer]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const layer = btn.getAttribute('data-wlayer');
+        if (layer === 'trend') showWeightTrend = !showWeightTrend;
+        if (layer === 'pace') showWeightPace = !showWeightPace;
+        if (layer === 'raw') showWeightRaw = !showWeightRaw;
+        if (!showWeightTrend && !showWeightRaw) showWeightRaw = true;
+        render(mount, app);
+      });
+    });
+
+    const openWLogBtn = mount.querySelector('#btn-open-weight-log');
+    if (openWLogBtn) {
+      openWLogBtn.addEventListener('click', () => openWeightHistoryModal());
+    }
 
     // Events
     const dismissBtn = mount.querySelector('[data-dismiss-demo]');

@@ -32,6 +32,13 @@ window.Cadence.Icons = {
     <path d="M15 7h5v5" />
   </svg>`,
 
+  barChart: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M4 19h16" />
+    <path d="M7 15v-4" />
+    <path d="M12 15V7" />
+    <path d="M17 15v-6" />
+  </svg>`,
+
   target: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <circle cx="12" cy="12" r="8.5" />
     <circle cx="12" cy="12" r="4.5" />

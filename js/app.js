@@ -13,7 +13,7 @@ window.Cadence.App = (function () {
 
   const ROUTES = [
     { id: 'today', label: 'Today', icon: 'sun', narrow: true, title: 'Today — Cadence' },
-    { id: 'weight', label: 'Weight', icon: 'scale', narrow: false, title: 'Weight — Cadence' },
+    { id: 'exercises', label: 'Exercises', icon: 'barChart', narrow: false, title: 'Exercises — Cadence' },
     { id: 'workouts', label: 'Workouts', icon: 'dumbbell', narrow: false, title: 'Workouts — Cadence' },
     { id: 'progress', label: 'Progress', icon: 'trend', narrow: false, title: 'Progress — Cadence' },
     { id: 'goals', label: 'Goals', icon: 'target', narrow: true, title: 'Goals — Cadence' }
@@ -33,6 +33,10 @@ window.Cadence.App = (function () {
       for (const [k, v] of sp.entries()) params[k] = v;
     }
     // Redirect legacy routes cleanly so bookmarks never break
+    if (pathPart === 'weight') {
+      history.replaceState(null, '', '#/today');
+      return { id: 'today', params: {} };
+    }
     if (pathPart === 'session') {
       return { id: 'today', params: { ...params, workout: '1' } };
     }
@@ -209,7 +213,7 @@ window.Cadence.App = (function () {
     const api = { getTimerState, startTimer, stopTimer, syncSessionTimerUI };
 
     if (route.id === 'today') Views.Today.render(main, api, params);
-    else if (route.id === 'weight') Views.Weight.render(main, api);
+    else if (route.id === 'exercises') Views.Exercises.render(main, api, params);
     else if (route.id === 'workouts') Views.Workouts.render(main, api, params);
     else if (route.id === 'progress') Views.Progress.render(main, api, params);
     else if (route.id === 'goals') Views.Goals.render(main, api, params);

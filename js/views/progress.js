@@ -520,7 +520,7 @@ window.Cadence.Views.Progress = (function () {
             </div>
             ${catalog.length ? `
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                <select id="prog-ex-select" class="select" style="width:auto;min-width:210px;padding:7px 12px;" aria-label="Select exercise">
+                <select id="prog-ex-select" class="select prog-select" style="width:auto;min-width:210px;max-width:100%;padding:7px 12px;" aria-label="Select exercise">
                   ${U.SPLIT_ORDER.map(sp => {
                     const group = catalog.filter(c => c.split === sp);
                     if (!group.length) return '';
@@ -565,7 +565,7 @@ window.Cadence.Views.Progress = (function () {
             </div>
             ${timedCatalog.length ? `
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                <select id="prog-time-ex-select" class="select" style="width:auto;min-width:210px;padding:7px 12px;" aria-label="Select exercise for set duration trend">
+                <select id="prog-time-ex-select" class="select prog-select" style="width:auto;min-width:210px;max-width:100%;padding:7px 12px;" aria-label="Select exercise for set duration trend">
                   ${U.SPLIT_ORDER.map(sp => {
                     const group = timedCatalog.filter(c => c.split === sp);
                     if (!group.length) return '';

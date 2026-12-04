@@ -326,14 +326,14 @@ window.Cadence.Views.Goals = (function () {
             <div class="stack-xs">
               ${checkpoints.map(cp => `
                 <div class="milestone-item ${cp.reached ? 'is-reached' : ''}">
-                  <div style="display:flex;align-items:center;gap:13px;">
+                  <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1;">
                     <div class="milestone-icon tabular">
                       ${cp.reached ? Icons.check : `${cp.pct}%`}
                     </div>
-                    <div>
-                      <div style="font-weight:650;font-size:var(--text-sm);" class="tabular">
-                        ${U.fmtWeight(cp.targetW)} ${U.escapeHtml(unit)}
-                        <span style="font-weight:500;color:var(--ink-muted);font-size:var(--text-xs);margin-left:6px;">
+                    <div style="min-width:0;flex:1;">
+                      <div style="font-weight:650;font-size:var(--text-sm);display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 6px;" class="tabular">
+                        <span>${U.fmtWeight(cp.targetW)} ${U.escapeHtml(unit)}</span>
+                        <span style="font-weight:500;color:var(--ink-muted);font-size:var(--text-xs);">
                           ${cp.reached ? 'Reached' : `Target ${U.escapeHtml(U.formatDateShort(cp.targetD))}`}
                         </span>
                       </div>
@@ -344,11 +344,11 @@ window.Cadence.Views.Goals = (function () {
                         value="${U.escapeHtml(cp.reward)}"
                         placeholder="Add optional reward or note..."
                         maxlength="60"
-                        style="margin-top:3px;border:none;background:transparent;font-size:var(--text-xs);color:var(--ink-secondary);padding:2px 0;width:230px;max-width:100%;"
+                        style="margin-top:3px;border:none;background:transparent;font-size:var(--text-xs);color:var(--ink-secondary);padding:2px 0;width:100%;max-width:100%;"
                       />
                     </div>
                   </div>
-                  <span class="badge ${cp.reached ? 'badge-olive' : 'badge-neutral'} tabular">${cp.pct}%</span>
+                  <span class="badge ${cp.reached ? 'badge-olive' : 'badge-neutral'} tabular" style="flex-shrink:0;">${cp.pct}%</span>
                 </div>
               `).join('')}
             </div>

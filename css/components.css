@@ -9,6 +9,8 @@
   border-radius: var(--radius-lg);
   padding: 26px 28px;
   box-shadow: var(--shadow-sm);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .card-compact {
@@ -335,9 +337,17 @@
   align-items: center;
   gap: 2px;
   padding: 3px;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
   border-radius: var(--radius-pill);
   background: var(--bg-subtle);
   border: 1px solid var(--border-hairline);
+}
+
+.segmented::-webkit-scrollbar {
+  display: none;
 }
 
 .segmented button {
@@ -843,20 +853,23 @@ input[type="number"] {
 .chart-shell {
   position: relative;
   width: 100%;
+  max-width: 100%;
   user-select: none;
 }
 
 .chart-shell svg {
   width: 100%;
+  max-width: 100%;
   height: auto;
-  overflow: visible;
+  overflow: hidden;
 }
 
 .chart-tooltip {
   position: absolute;
   top: 0;
-  left: 0;
+  left: 50%;
   z-index: 15;
+  display: none;
   pointer-events: none;
   background: rgba(43, 33, 24, 0.95);
   color: #fffaf4;
@@ -869,10 +882,11 @@ input[type="number"] {
   transform: translate(-50%, -100%);
   transition: opacity 110ms ease;
   min-width: 152px;
-  max-width: 220px;
+  max-width: min(220px, calc(100% - 16px));
 }
 
 .chart-tooltip.is-visible {
+  display: block;
   opacity: 1;
 }
 
@@ -953,7 +967,9 @@ input[type="number"] {
 /* Data Tables */
 .table-wrap {
   width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .data-table {
@@ -1678,7 +1694,11 @@ input[type="number"] {
    ========================================================================== */
 
 .heatmap-wrap {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   padding-bottom: 4px;
 }
 
@@ -2132,7 +2152,51 @@ body.is-modal-open {
   }
 
   .card {
-    padding: 20px 18px;
+    padding: 18px 15px;
+  }
+
+  .exercise-card {
+    padding: 16px 13px;
+  }
+
+  .hero-card {
+    padding: 22px 16px 20px;
+  }
+
+  .journey-panel {
+    padding: 18px 15px;
+  }
+
+  .set-input {
+    padding: 7px 4px;
+  }
+
+  .routine-mini-field .input {
+    width: 78px;
+    padding: 6px 6px;
+  }
+
+  .routine-mini-field .input.is-narrow {
+    width: 62px;
+  }
+
+  .prog-select {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .card-header > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .history-head {
+    padding: 14px 15px;
+    gap: 10px;
+  }
+
+  .history-body {
+    padding: 0 15px 16px;
   }
 
   .journey-facts {

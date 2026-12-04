@@ -111,6 +111,12 @@
 
 html {
   font-size: 16px;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -120,6 +126,8 @@ html {
 
 body {
   margin: 0;
+  width: 100%;
+  max-width: 100%;
   font-family: var(--font-sans);
   font-size: var(--text-base);
   line-height: 1.55;
@@ -130,7 +138,9 @@ body {
     radial-gradient(ellipse 50% 35% at 92% 8%, rgba(200, 90, 50, 0.055), transparent 65%);
   background-repeat: no-repeat;
   min-height: 100vh;
+  min-height: 100dvh;
   overflow-x: hidden;
+  overflow-x: clip;
 }
 
 h1, h2, h3, h4, p, ul, ol, figure {
@@ -153,6 +163,24 @@ select,
 textarea {
   font: inherit;
   color: inherit;
+  touch-action: manipulation;
+}
+
+a,
+label {
+  touch-action: manipulation;
+}
+
+/* Prevent iPhone Safari from auto-zooming when tapping form fields under 16px */
+@media (max-width: 768px) {
+  input[type="text"],
+  input[type="number"],
+  input[type="search"],
+  input[type="date"],
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 
 button {

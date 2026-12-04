@@ -493,3 +493,45 @@
     justify-content: space-between;
   }
 }
+
+@media (max-width: 520px) {
+  .topbar-inner {
+    gap: 8px;
+    padding: 0 max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
+  }
+
+  .brand {
+    gap: 7px;
+  }
+
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+  }
+
+  .brand-name {
+    font-size: 1.06rem;
+  }
+
+  .topbar-right {
+    gap: 5px;
+  }
+
+  .topbar-timer {
+    padding: 4px 7px;
+    font-size: 0.68rem;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  .topbar-timer .pulse-dot {
+    width: 5px;
+    height: 5px;
+  }
+
+  .unit-pill button {
+    padding: 3px 7px;
+    font-size: 0.68rem;
+  }
+}

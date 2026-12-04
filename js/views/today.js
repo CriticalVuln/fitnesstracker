@@ -15,6 +15,17 @@ window.Cadence.Views.Today = (function () {
   let previewSplit = null;
   let lastScheduleSig = '';
   let showNoteInput = false;
+  let userExpanded = false;
+  let userMinimized = false;
+
+  function computeDraftElapsed(d) {
+    if (!d) return 0;
+    const base = Math.max(0, Number(d.timerElapsedSec) || 0);
+    if (d.timerStartedAt) {
+      return base + Math.max(0, Math.floor((Date.now() - Number(d.timerStartedAt)) / 1000));
+    }
+    return base;
+  }
 
   function buildStatusSentence(summary, goal, unit) {
     if (!summary.hasData) {
@@ -150,7 +161,7 @@ window.Cadence.Views.Today = (function () {
     `;
   }
 
-  function render(mount, app) {
+  function render(mount, app, params = {}) {
     const state = Store.getState();
     const { goal, settings, weights, workouts, templates } = state;
     const activities = state.activities || [];
@@ -158,6 +169,19 @@ window.Cadence.Views.Today = (function () {
     const dUnit = U.distUnit(unit);
     const today = U.todayKey();
     const summary = U.computeGoalSummary(weights, goal, unit);
+    const WkView = window.Cadence.Views.Workouts;
+
+    let shouldScrollToWorkout = false;
+    if (params && params.workout === '1') {
+      userExpanded = true;
+      userMinimized = false;
+      shouldScrollToWorkout = true;
+      if (params.split && U.SPLIT_ORDER.includes(params.split) && WkView && WkView.prepareSession) {
+        WkView.prepareSession(params.split, { startTimer: false, fresh: params.fresh === '1' });
+        previewSplit = null;
+      }
+      history.replaceState(null, '', '#/today');
+    }
 
     const greeting = U.getGreeting();
     const userName = (settings.name || '').trim();
@@ -184,8 +208,9 @@ window.Cadence.Views.Today = (function () {
     }
     lastScheduleSig = schedSig;
 
-    // Check if there is an active in-progress workout draft
+    // Check if there is an active in-progress workout draft or past-session edit
     const savedDraft = Store.getDraft();
+    const isEditingPast = Boolean(savedDraft && savedDraft.editingId && Array.isArray(savedDraft.exercises));
     const hasActiveDraft = Boolean(
       savedDraft && !savedDraft.editingId && Array.isArray(savedDraft.exercises) && (
         savedDraft.timerStartedAt ||
@@ -194,41 +219,49 @@ window.Cadence.Views.Today = (function () {
         savedDraft.exercises.some(ex => (ex.sets || []).some(s => s.done || Number(s.setSec) > 0))
       )
     );
-    const draftDoneSets = hasActiveDraft
+    const isTimerRunning = Boolean(savedDraft && savedDraft.timerStartedAt);
+    const draftElapsedSec = savedDraft ? computeDraftElapsed(savedDraft) : 0;
+    const draftDoneSets = (hasActiveDraft || isEditingPast)
       ? savedDraft.exercises.reduce((sum, ex) => sum + (ex.sets || []).filter(s => s.done).length, 0)
       : 0;
-    const draftTotalSets = hasActiveDraft
+    const draftTotalSets = (hasActiveDraft || isEditingPast)
       ? savedDraft.exercises.reduce((sum, ex) => sum + (ex.sets || []).length, 0)
       : 0;
 
-    const defaultSplit = hasActiveDraft
+    const isCardExpanded = isEditingPast || (hasActiveDraft && !userMinimized) || userExpanded;
+
+    const defaultSplit = (isEditingPast || hasActiveDraft)
       ? savedDraft.split
-      : (sched.isRest ? null : sched.split);
-    const activeSplit = previewSplit || defaultSplit;
-    const showingRest = !activeSplit;
+      : (sched.isRest ? (isCardExpanded ? U.getNextSplit(workouts) : null) : sched.split);
+    const activeSplit = isCardExpanded
+      ? (isEditingPast ? savedDraft.split : (previewSplit || (savedDraft && !savedDraft.editingId && hasActiveDraft ? savedDraft.split : defaultSplit)))
+      : (previewSplit || defaultSplit);
+    const showingRest = !isCardExpanded && !activeSplit;
     const isResuming = Boolean(hasActiveDraft && activeSplit === savedDraft.split);
     const splitMeta = activeSplit ? U.SPLIT_META[activeSplit] : null;
+    const activeDayNum = activeSplit ? U.SPLIT_ORDER.indexOf(activeSplit) + 1 : 0;
     const todayWorkouts = workouts.filter(w => w.date === today);
-    const activeExercises = isResuming
+    const activeExercises = (isResuming || isEditingPast)
       ? (savedDraft.exercises || [])
       : (activeSplit ? (templates[activeSplit] || []) : []);
-    const activeTargetSets = isResuming
+    const activeTargetSets = (isResuming || isEditingPast)
       ? draftTotalSets
       : activeExercises.reduce((s, e) => s + (Number(e.defaultSets) || (e.type === 'cardio' ? 1 : 3)), 0);
     const exPreview = activeExercises.slice(0, 4).map(e => e.name).join(' · ')
       + (activeExercises.length > 4 ? ` · +${activeExercises.length - 4} more` : '');
-    const schedKicker = sched.mode === 'weekly'
-      ? `Scheduled for ${sched.dayName}`
-      : 'Up next in rotation';
+    const schedKicker = isEditingPast
+      ? 'Editing saved workout'
+      : (sched.mode === 'weekly' ? `Scheduled for ${sched.dayName}` : 'Up next in rotation');
     let loggedTodayChipHtml = '';
     if (todayWorkouts.length === 1) {
       const st0 = U.summarizeWorkout(todayWorkouts[0]);
+      const durBit = todayWorkouts[0].durationMin ? ` · ${todayWorkouts[0].durationMin}m` : '';
       const doneLbl = st0.skippedSets > 0
-        ? `${st0.totalSets}/${st0.plannedSets} sets logged today`
-        : 'Logged today';
-      loggedTodayChipHtml = `<a href="#/workouts?tab=history" class="badge badge-olive" style="font-size:0.66rem;padding:2px 8px;text-decoration:none;" title="View logged workout in History">${Icons.check} ${U.escapeHtml(doneLbl)} · View</a>`;
+        ? `${st0.totalSets}/${st0.plannedSets} sets logged today${durBit}`
+        : `Logged today${durBit}`;
+      loggedTodayChipHtml = `<a href="#/progress?tab=history" class="badge badge-olive" style="font-size:0.66rem;padding:2px 8px;text-decoration:none;" title="View logged workout in Progress → History">${Icons.check} ${U.escapeHtml(doneLbl)} · View</a>`;
     } else if (todayWorkouts.length > 1) {
-      loggedTodayChipHtml = `<a href="#/workouts?tab=history" class="badge badge-olive" style="font-size:0.66rem;padding:2px 8px;text-decoration:none;" title="View logged workouts in History">${Icons.check} ${todayWorkouts.length} logged today · View</a>`;
+      loggedTodayChipHtml = `<a href="#/progress?tab=history" class="badge badge-olive" style="font-size:0.66rem;padding:2px 8px;text-decoration:none;" title="View logged workouts in Progress → History">${Icons.check} ${todayWorkouts.length} logged today · View</a>`;
     }
 
     // This week rhythm strip (Mon - Sun)
@@ -370,24 +403,24 @@ window.Cadence.Views.Today = (function () {
           <div id="today-weight-chart"></div>
         </section>
 
-        <!-- #2 Priority: Scheduled Workout Prompt + Quiet Walks/Runs Strip -->
+        <!-- #2 Priority: Inline Workout Tracker Card + Quiet Walks/Runs Strip -->
         <div class="stack-sm">
-        <section class="card card-compact" aria-label="Today's scheduled workout">
-          <div class="upnext-card">
-            <div class="upnext-left">
+        <section id="today-workout-card" class="card card-compact today-workout-card ${isCardExpanded ? 'is-expanded' : ''}" aria-label="Today's workout" ${isCardExpanded && splitMeta ? `style="--today-split-color:${splitMeta.color};"` : ''}>
+          ${isCardExpanded ? `
+            <div class="today-wk-head">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:10px 12px;flex-wrap:wrap;">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                   <span class="card-kicker">${U.escapeHtml(schedKicker)}</span>
-                  ${isResuming
-                    ? `<span class="badge badge-olive tabular" style="font-size:0.66rem;padding:2px 8px;">In progress · ${draftDoneSets}/${draftTotalSets} sets</span>`
-                    : (!showingRest && sched.isRest
-                        ? `<span class="badge badge-neutral" style="font-size:0.66rem;padding:2px 7px;">Extra session</span>`
-                        : (!showingRest && !sched.isRest && activeSplit !== sched.split
-                            ? `<span class="badge badge-neutral" style="font-size:0.66rem;padding:2px 7px;">Swapped</span>`
-                            : ''))}
-                  ${loggedTodayChipHtml}
+                  <span id="today-wk-status-badge" class="badge ${isTimerRunning || hasActiveDraft ? 'badge-olive' : 'badge-neutral'} tabular" style="${isEditingPast || (!hasActiveDraft && (sched.isRest ? false : activeSplit === sched.split)) ? (isEditingPast || hasActiveDraft ? '' : 'display:none;') : ''}font-size:0.66rem;padding:2px 8px;">
+                    ${isEditingPast
+                      ? `Saved log · ${draftDoneSets}/${draftTotalSets} sets`
+                      : (hasActiveDraft
+                          ? `${isTimerRunning ? 'Live' : 'In progress'} · ${draftDoneSets}/${draftTotalSets} sets`
+                          : (sched.isRest ? 'Extra session' : (activeSplit !== sched.split ? 'Swapped' : '')))}
+                  </span>
+                  ${!isEditingPast ? loggedTodayChipHtml : ''}
                 </div>
-                <div class="cycle-dots" role="group" aria-label="Choose workout split">
+                <div class="cycle-dots" role="group" aria-label="Switch workout split">
                   ${U.SPLIT_ORDER.map(sp => {
                     const m = U.SPLIT_META[sp];
                     const isCur = sp === activeSplit;
@@ -404,46 +437,109 @@ window.Cadence.Views.Today = (function () {
                 </div>
               </div>
 
-              ${showingRest ? `
-                <div style="font-family:var(--font-display);font-size:1.38rem;font-weight:480;color:var(--ink-primary);">
-                  Rest day
-                  <span style="font-family:var(--font-sans);font-size:var(--text-xs);font-weight:500;color:var(--ink-muted);margin-left:8px;">
-                    Recovery scheduled
-                  </span>
+              <div class="today-wk-title-row">
+                <div style="min-width:0;">
+                  <h2 style="font-family:var(--font-display);font-size:1.45rem;font-weight:480;color:var(--ink-primary);line-height:1.2;">
+                    ${U.escapeHtml(splitMeta.name)} Day
+                    <span id="today-wk-count-meta" style="font-family:var(--font-sans);font-size:var(--text-xs);font-weight:500;color:var(--ink-muted);margin-left:8px;" class="tabular">
+                      Day ${activeDayNum} · ${activeExercises.length} ${activeExercises.length === 1 ? 'exercise' : 'exercises'} · ${activeTargetSets} ${activeTargetSets === 1 ? 'set' : 'sets'}
+                    </span>
+                  </h2>
                 </div>
-                <div class="upnext-exercises">Take the day to recover, or pick any workout above to log an extra session.</div>
-              ` : `
-                <div style="font-family:var(--font-display);font-size:1.38rem;font-weight:480;color:var(--ink-primary);">
-                  ${U.escapeHtml(splitMeta.name)} Day
-                  <span style="font-family:var(--font-sans);font-size:var(--text-xs);font-weight:500;color:var(--ink-muted);margin-left:8px;" class="tabular">
-                    ${activeExercises.length} ${activeExercises.length === 1 ? 'exercise' : 'exercises'} · ${activeTargetSets} ${activeTargetSets === 1 ? 'set' : 'sets'}
-                  </span>
+                <div class="today-wk-head-actions">
+                  ${!isEditingPast ? `
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-discard-inline" style="color:var(--fig);${hasActiveDraft ? '' : 'display:none;'}">
+                      ${Icons.trash} Discard
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-minimize-inline" title="Collapse workout card (keeps your timer and checked sets)">
+                      Minimize
+                    </button>
+                  ` : `
+                    <a href="#/progress?tab=history" class="btn btn-ghost btn-sm" id="btn-back-history-inline">${Icons.arrowLeft} History</a>
+                  `}
                 </div>
-                <div class="upnext-exercises">${U.escapeHtml(exPreview || splitMeta.subtitle)}</div>
-                <div style="margin-top:2px;">
-                  <a href="#/workouts" style="font-size:0.72rem;color:var(--ink-muted);text-decoration:underline;text-underline-offset:3px;">Edit schedule &amp; routines</a>
-                </div>
-              `}
+              </div>
             </div>
 
-            ${showingRest ? `
-              <a href="#/workouts" class="btn btn-secondary" style="padding:11px 18px;">
-                Edit schedule
-                ${Icons.arrowRight}
-              </a>
-            ` : isResuming ? `
-              <button type="button" class="btn btn-olive-soft" id="btn-resume-session" style="padding:11px 20px;">
-                Resume ${U.escapeHtml(splitMeta.name)}
-                ${Icons.arrowRight}
-              </button>
-            ` : `
-              <button type="button" class="btn btn-secondary" data-start-split="${activeSplit}"
-                style="border-color:${splitMeta.border};background:${splitMeta.bg};color:${splitMeta.color};padding:11px 20px;">
-                Start ${U.escapeHtml(splitMeta.name)}
-                ${Icons.arrowRight}
-              </button>
-            `}
-          </div>
+            <div id="today-workout-body"></div>
+          ` : `
+            <div class="upnext-card">
+              <div class="upnext-left">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px 12px;flex-wrap:wrap;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <span class="card-kicker">${U.escapeHtml(schedKicker)}</span>
+                    ${isResuming
+                      ? `<span class="badge badge-olive tabular" style="font-size:0.66rem;padding:2px 8px;">${isTimerRunning ? 'Live' : 'In progress'} · ${draftDoneSets}/${draftTotalSets} sets<span id="today-collapsed-elapsed">${draftElapsedSec > 0 || isTimerRunning ? ` · ${U.formatElapsed(draftElapsedSec)}` : ''}</span></span>`
+                      : (!showingRest && sched.isRest
+                          ? `<span class="badge badge-neutral" style="font-size:0.66rem;padding:2px 7px;">Extra session</span>`
+                          : (!showingRest && !sched.isRest && activeSplit !== sched.split
+                              ? `<span class="badge badge-neutral" style="font-size:0.66rem;padding:2px 7px;">Swapped</span>`
+                              : ''))}
+                    ${loggedTodayChipHtml}
+                  </div>
+                  <div class="cycle-dots" role="group" aria-label="Choose workout split">
+                    ${U.SPLIT_ORDER.map(sp => {
+                      const m = U.SPLIT_META[sp];
+                      const isCur = sp === activeSplit;
+                      return `
+                        <button type="button"
+                          class="cycle-dot-btn ${isCur ? 'is-current' : ''}"
+                          data-preview-split="${sp}"
+                          style="${isCur ? `background:${m.bg};color:${m.color};border-color:${m.border};` : ''}">
+                          <span style="width:6px;height:6px;border-radius:50%;background:${m.color};"></span>
+                          ${U.escapeHtml(sp === 'core' ? 'Core/Cardio' : m.name)}
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                </div>
+
+                ${showingRest ? `
+                  <div style="font-family:var(--font-display);font-size:1.38rem;font-weight:480;color:var(--ink-primary);">
+                    Rest day
+                    <span style="font-family:var(--font-sans);font-size:var(--text-xs);font-weight:500;color:var(--ink-muted);margin-left:8px;">
+                      Recovery scheduled
+                    </span>
+                  </div>
+                  <div class="upnext-exercises">Take the day to recover, or pick any workout above to start an extra session right here.</div>
+                ` : `
+                  <div style="font-family:var(--font-display);font-size:1.38rem;font-weight:480;color:var(--ink-primary);">
+                    ${U.escapeHtml(splitMeta.name)} Day
+                    <span style="font-family:var(--font-sans);font-size:var(--text-xs);font-weight:500;color:var(--ink-muted);margin-left:8px;" class="tabular">
+                      ${activeExercises.length} ${activeExercises.length === 1 ? 'exercise' : 'exercises'} · ${activeTargetSets} ${activeTargetSets === 1 ? 'set' : 'sets'}
+                    </span>
+                  </div>
+                  <div class="upnext-exercises">${U.escapeHtml(exPreview || splitMeta.subtitle)}</div>
+                  <div style="margin-top:2px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:0.72rem;color:var(--ink-muted);">
+                    <a href="#/workouts?split=${activeSplit}" style="text-decoration:underline;text-underline-offset:3px;">Edit routine</a>
+                    <span aria-hidden="true">·</span>
+                    <a href="#/workouts" style="text-decoration:underline;text-underline-offset:3px;">Schedule</a>
+                  </div>
+                `}
+              </div>
+
+              <div class="today-wk-actions">
+                ${showingRest ? `
+                  <a href="#/workouts" class="btn btn-secondary" style="padding:11px 18px;">
+                    Edit schedule
+                    ${Icons.arrowRight}
+                  </a>
+                ` : isResuming ? `
+                  <button type="button" class="btn btn-olive-soft" id="btn-resume-inline" style="padding:11px 20px;">
+                    ${Icons.play} Resume ${U.escapeHtml(splitMeta.name)}
+                  </button>
+                ` : `
+                  <button type="button" class="btn btn-secondary" data-start-inline="${activeSplit}"
+                    style="border-color:${splitMeta.border};background:${splitMeta.bg};color:${splitMeta.color};padding:11px 20px;">
+                    ${Icons.play} Start ${U.escapeHtml(splitMeta.name)}
+                  </button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-open-inline="${activeSplit}" title="Open routine exercises without starting the stopwatch">
+                    Log sets
+                  </button>
+                `}
+              </div>
+            </div>
+          `}
         </section>
 
         <!-- Slim, Quiet Daily Walks & Runs Strip -->
@@ -464,7 +560,7 @@ window.Cadence.Views.Today = (function () {
             </div>
           </div>
           <div class="movement-strip-actions">
-            ${(activities.length > 0) ? `<a href="#/workouts?tab=walks" class="btn btn-ghost btn-sm">Logbook</a>` : ''}
+            ${(activities.length > 0) ? `<a href="#/progress?tab=walks" class="btn btn-ghost btn-sm">Logbook</a>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" id="btn-quick-walk">${Icons.plus} Log walk / run</button>
           </div>
         </section>
@@ -576,9 +672,78 @@ window.Cadence.Views.Today = (function () {
       UI.toast(`Saved ${U.fmtWeight(val)} ${unit} for today`);
     });
 
+    // Mount inline workout tracker body when expanded
+    if (isCardExpanded && WkView && WkView.renderInlineLogger) {
+      const bodyEl = mount.querySelector('#today-workout-body');
+      if (bodyEl) {
+        WkView.renderInlineLogger(bodyEl, app, {
+          split: activeSplit,
+          onDraftChange(curDraft, st) {
+            if (!curDraft) return;
+            const live = Boolean(curDraft.timerStartedAt);
+            const editing = Boolean(curDraft.editingId);
+            const hasWork = Boolean(
+              !editing && (
+                curDraft.timerStartedAt ||
+                (curDraft.timerElapsedSec || 0) > 0 ||
+                (curDraft.activeSetTimer && curDraft.activeSetTimer.startedAt) ||
+                st.doneSets > 0 ||
+                (curDraft.exercises || []).some(ex => (ex.sets || []).some(s => Number(s.setSec) > 0))
+              )
+            );
+            const badgeEl = mount.querySelector('#today-wk-status-badge');
+            if (badgeEl) {
+              if (editing) {
+                badgeEl.style.display = '';
+                badgeEl.className = 'badge badge-olive tabular';
+                badgeEl.textContent = `Saved log · ${st.doneSets}/${st.totalSets} sets`;
+              } else if (hasWork) {
+                badgeEl.style.display = '';
+                badgeEl.className = 'badge badge-olive tabular';
+                badgeEl.textContent = `${live ? 'Live' : 'In progress'} · ${st.doneSets}/${st.totalSets} sets`;
+              } else if (sched.isRest) {
+                badgeEl.style.display = '';
+                badgeEl.className = 'badge badge-neutral tabular';
+                badgeEl.textContent = 'Extra session';
+              } else if (curDraft.split !== sched.split) {
+                badgeEl.style.display = '';
+                badgeEl.className = 'badge badge-neutral tabular';
+                badgeEl.textContent = 'Swapped';
+              } else {
+                badgeEl.style.display = 'none';
+              }
+            }
+            const cntEl = mount.querySelector('#today-wk-count-meta');
+            if (cntEl) {
+              const exLen = (curDraft.exercises || []).length;
+              const dNum = U.SPLIT_ORDER.indexOf(curDraft.split) + 1;
+              cntEl.textContent = `Day ${dNum} · ${exLen} ${exLen === 1 ? 'exercise' : 'exercises'} · ${st.totalSets} ${st.totalSets === 1 ? 'set' : 'sets'}`;
+            }
+            const discBtn = mount.querySelector('#btn-discard-inline');
+            if (discBtn) {
+              discBtn.style.display = hasWork ? '' : 'none';
+            }
+          },
+          onSaved() {
+            userExpanded = false;
+            userMinimized = false;
+            previewSplit = null;
+          }
+        });
+      }
+    }
+
+    // Split quick-pick pills (collapsed previews split; expanded switches inline workout)
     mount.querySelectorAll('[data-preview-split]').forEach(btn => {
       btn.addEventListener('click', () => {
         const picked = btn.getAttribute('data-preview-split');
+        if (isCardExpanded && WkView && WkView.switchInlineSplit) {
+          WkView.switchInlineSplit(picked, app, () => {
+            previewSplit = picked;
+            render(mount, app);
+          });
+          return;
+        }
         if (sched.isRest && !hasActiveDraft && previewSplit === picked) {
           previewSplit = null;
         } else {
@@ -588,60 +753,140 @@ window.Cadence.Views.Today = (function () {
       });
     });
 
-    const resumeBtn = mount.querySelector('#btn-resume-session');
+    const launchInline = (sp, startTimer) => {
+      if (!WkView || !WkView.prepareSession) return;
+      const spName = U.SPLIT_META[sp].name;
+      const go = (fresh) => {
+        WkView.prepareSession(sp, { startTimer, fresh });
+        previewSplit = null;
+        userExpanded = true;
+        userMinimized = false;
+        app.syncSessionTimerUI();
+        render(mount, app);
+        if (startTimer) UI.toast(`${spName} workout started`, 'clock');
+        requestAnimationFrame(() => {
+          const cardEl = mount.querySelector('#today-workout-card');
+          if (cardEl) cardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+      };
+      if (hasActiveDraft && savedDraft.split !== sp) {
+        const curName = U.SPLIT_META[savedDraft.split] ? U.SPLIT_META[savedDraft.split].name : 'active';
+        UI.confirmDialog({
+          title: `Start ${spName} instead?`,
+          message: `You have an in-progress ${curName} workout (${draftDoneSets}/${draftTotalSets} sets checked). Starting ${spName} will replace that unsaved session.`,
+          confirmLabel: `Start ${spName}`,
+          danger: true,
+          onConfirm() {
+            app.stopTimer();
+            go(true);
+          }
+        });
+        return;
+      }
+      if (isEditingPast) {
+        UI.confirmDialog({
+          title: `Start new ${spName} workout?`,
+          message: 'You were editing a saved workout from History. Starting a new session will discard those unsaved edits.',
+          confirmLabel: `Start ${spName}`,
+          onConfirm: () => go(true)
+        });
+        return;
+      }
+      go(false);
+    };
+
+    const resumeBtn = mount.querySelector('#btn-resume-inline');
     if (resumeBtn) {
       resumeBtn.addEventListener('click', () => {
         previewSplit = null;
-        window.location.hash = '#/session';
+        userMinimized = false;
+        userExpanded = true;
+        render(mount, app);
       });
     }
 
-    const startBtn = mount.querySelector('[data-start-split]');
-    if (startBtn) {
-      startBtn.addEventListener('click', () => {
-        const sp = startBtn.getAttribute('data-start-split');
-        const spName = U.SPLIT_META[sp].name;
-        if (hasActiveDraft && savedDraft.split !== sp) {
-          const curName = U.SPLIT_META[savedDraft.split] ? U.SPLIT_META[savedDraft.split].name : 'active';
-          UI.confirmDialog({
-            title: `Start ${spName} instead?`,
-            message: `You have an in-progress ${curName} workout (${draftDoneSets}/${draftTotalSets} sets checked). Starting ${spName} will replace that unsaved session.`,
-            confirmLabel: `Start ${spName}`,
-            danger: true,
-            onConfirm() {
-              app.stopTimer();
-              previewSplit = null;
-              window.location.hash = `#/session?split=${sp}&fresh=1`;
-            }
-          });
-          return;
-        }
-        if (savedDraft && savedDraft.editingId) {
-          UI.confirmDialog({
-            title: `Start new ${spName} workout?`,
-            message: 'You were editing a past workout from History. Starting a new session will discard those unsaved edits.',
-            confirmLabel: `Start ${spName}`,
-            onConfirm() {
-              previewSplit = null;
-              window.location.hash = `#/session?split=${sp}&fresh=1`;
-            }
-          });
-          return;
-        }
-        previewSplit = null;
-        window.location.hash = `#/session?split=${sp}`;
+    const startInlineBtn = mount.querySelector('[data-start-inline]');
+    if (startInlineBtn) {
+      startInlineBtn.addEventListener('click', () => {
+        launchInline(startInlineBtn.getAttribute('data-start-inline'), true);
+      });
+    }
+
+    const openInlineBtn = mount.querySelector('[data-open-inline]');
+    if (openInlineBtn) {
+      openInlineBtn.addEventListener('click', () => {
+        launchInline(openInlineBtn.getAttribute('data-open-inline'), false);
+      });
+    }
+
+    const minimizeBtn = mount.querySelector('#btn-minimize-inline');
+    if (minimizeBtn) {
+      minimizeBtn.addEventListener('click', () => {
+        userMinimized = true;
+        userExpanded = false;
+        render(mount, app);
+      });
+    }
+
+    const discardBtn = mount.querySelector('#btn-discard-inline');
+    if (discardBtn) {
+      discardBtn.addEventListener('click', () => {
+        UI.confirmDialog({
+          title: 'Discard active workout?',
+          message: 'Clears your checked sets and stops any running workout, set, or rest timers for this session.',
+          confirmLabel: 'Discard',
+          danger: true,
+          onConfirm() {
+            if (WkView && WkView.discardDraft) WkView.discardDraft(app);
+            userExpanded = false;
+            userMinimized = false;
+            previewSplit = null;
+            render(mount, app);
+            UI.toast('Active workout discarded');
+          }
+        });
+      });
+    }
+
+    const backHistBtn = mount.querySelector('#btn-back-history-inline');
+    if (backHistBtn) {
+      backHistBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (WkView && WkView.discardDraft) WkView.discardDraft(app);
+        userExpanded = false;
+        userMinimized = false;
+        window.location.hash = '#/progress?tab=history';
       });
     }
 
     const quickWalkBtn = mount.querySelector('#btn-quick-walk');
     if (quickWalkBtn) {
       quickWalkBtn.addEventListener('click', () => {
-        if (window.Cadence.Views.Workouts && window.Cadence.Views.Workouts.openQuickActivityModal) {
-          window.Cadence.Views.Workouts.openQuickActivityModal(null, today);
+        if (WkView && WkView.openQuickActivityModal) {
+          WkView.openQuickActivityModal(null, today);
         }
+      });
+    }
+
+    if (shouldScrollToWorkout) {
+      requestAnimationFrame(() => {
+        const cardEl = mount.querySelector('#today-workout-card');
+        if (cardEl) cardEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     }
   }
 
-  return { render };
+  function expandAndScroll(mount, app) {
+    if (userMinimized || !userExpanded) {
+      userExpanded = true;
+      userMinimized = false;
+      render(mount, app);
+    }
+    requestAnimationFrame(() => {
+      const cardEl = document.getElementById('today-workout-card');
+      if (cardEl) cardEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+
+  return { render, expandAndScroll };
 })();

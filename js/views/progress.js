@@ -12,6 +12,7 @@ window.Cadence.Views.Progress = (function () {
   const Charts = window.Cadence.Charts;
   const UI = window.Cadence.UI;
 
+  let activeTab = 'overview'; // 'overview' | 'history' | 'walks'
   let period = '30'; // '30' | 'all'
   let selectedExercise = '';
   let selectedMetric = '1rm'; // '1rm' | 'weight' | 'volume' | 'duration' | 'distance'
@@ -128,10 +129,64 @@ window.Cadence.Views.Progress = (function () {
     return `${lagging.join(' & ')} ${lagging.length > 1 ? 'are' : 'is'} slightly behind (${min} vs ${max} sessions).`;
   }
 
-  function render(mount) {
+  function render(mount, app, params = {}) {
+    if (params && params.tab) {
+      if (params.tab === 'history') activeTab = 'history';
+      else if (params.tab === 'walks' || params.tab === 'movement') activeTab = 'walks';
+      else if (params.tab === 'overview') activeTab = 'overview';
+    }
+    if (!['overview', 'history', 'walks'].includes(activeTab)) {
+      activeTab = 'overview';
+    }
+
     const state = Store.getState();
     const { weights, workouts, settings } = state;
     const activities = state.activities || [];
+    const WkView = window.Cadence.Views.Workouts;
+
+    if (activeTab === 'history' || activeTab === 'walks') {
+      const subText = activeTab === 'history'
+        ? 'Review completed and skipped sets, edit saved logs, or repeat a past workout on Today.'
+        : 'Casual daily walks and runs grouped into one collapsible row per day.';
+      mount.innerHTML = `
+        <div class="page-view stack-md">
+          <header class="page-header">
+            <div>
+              <div class="page-eyebrow">Training insights &amp; logbook</div>
+              <h1 class="page-title">Training <em>progress</em></h1>
+              <p class="page-subtitle">${subText}</p>
+            </div>
+            <div class="page-actions">
+              <div class="segmented" role="tablist" aria-label="Progress section">
+                <button type="button" class="${activeTab === 'overview' ? 'is-active' : ''}" data-ptab="overview">Overview</button>
+                <button type="button" class="${activeTab === 'history' ? 'is-active' : ''}" data-ptab="history">History</button>
+                <button type="button" class="${activeTab === 'walks' ? 'is-active' : ''}" data-ptab="walks">Walks &amp; runs</button>
+              </div>
+            </div>
+          </header>
+          <div id="progress-tab-body"></div>
+        </div>
+      `;
+
+      mount.querySelectorAll('[data-ptab]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          activeTab = btn.getAttribute('data-ptab');
+          if (window.location.hash.includes('?')) {
+            history.replaceState(null, '', '#/progress');
+          }
+          render(mount, app);
+        });
+      });
+
+      const bodyEl = mount.querySelector('#progress-tab-body');
+      if (activeTab === 'history' && WkView && WkView.renderHistoryInto) {
+        WkView.renderHistoryInto(bodyEl, state, app);
+      } else if (activeTab === 'walks' && WkView && WkView.renderWalksInto) {
+        WkView.renderWalksInto(bodyEl, state, app);
+      }
+      return;
+    }
+
     const unit = settings.unit;
     const dUnit = U.distUnit(unit);
     const today = U.todayKey();
@@ -395,17 +450,26 @@ window.Cadence.Views.Progress = (function () {
       <div class="page-view stack-md">
         <header class="page-header">
           <div>
-            <div class="page-eyebrow">Secondary insights</div>
+            <div class="page-eyebrow">Training insights &amp; logbook</div>
             <h1 class="page-title">Training <em>progress</em></h1>
             <p class="page-subtitle">Split balance, strength trends, and consistency over time.</p>
           </div>
           <div class="page-actions">
-            <div class="segmented" role="group" aria-label="Summary period">
-              <button type="button" class="${period === '30' ? 'is-active' : ''}" data-period="30">Last 30 days</button>
-              <button type="button" class="${period === 'all' ? 'is-active' : ''}" data-period="all">All time</button>
+            <div class="segmented" role="tablist" aria-label="Progress section">
+              <button type="button" class="is-active" data-ptab="overview">Overview</button>
+              <button type="button" data-ptab="history">History</button>
+              <button type="button" data-ptab="walks">Walks &amp; runs</button>
             </div>
           </div>
         </header>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:-6px;">
+          <span style="font-size:var(--text-xs);color:var(--ink-muted);">Counting completed sets only (skipped sets excluded).</span>
+          <div class="segmented" role="group" aria-label="Summary period">
+            <button type="button" class="${period === '30' ? 'is-active' : ''}" data-period="30">Last 30 days</button>
+            <button type="button" class="${period === 'all' ? 'is-active' : ''}" data-period="all">All time</button>
+          </div>
+        </div>
 
         <!-- Summary Row -->
         <section class="grid-4">
@@ -446,7 +510,7 @@ window.Cadence.Views.Progress = (function () {
                   </div>
                 </div>
               </div>
-              <a href="#/workouts?tab=walks" class="card-link" style="font-size:var(--text-xs);">Open logbook ${Icons.arrowRight}</a>
+              <a href="#/progress?tab=walks" class="card-link" style="font-size:var(--text-xs);">Open logbook ${Icons.arrowRight}</a>
             </div>
           </section>
         ` : ''}
@@ -678,10 +742,20 @@ window.Cadence.Views.Progress = (function () {
       });
     }
 
+    mount.querySelectorAll('[data-ptab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeTab = btn.getAttribute('data-ptab');
+        if (window.location.hash.includes('?')) {
+          history.replaceState(null, '', '#/progress');
+        }
+        render(mount, app);
+      });
+    });
+
     mount.querySelectorAll('[data-period]').forEach(btn => {
       btn.addEventListener('click', () => {
         period = btn.getAttribute('data-period');
-        render(mount);
+        render(mount, app);
       });
     });
 
@@ -689,14 +763,14 @@ window.Cadence.Views.Progress = (function () {
     if (exSel) {
       exSel.addEventListener('change', () => {
         selectedExercise = exSel.value;
-        render(mount);
+        render(mount, app);
       });
     }
 
     mount.querySelectorAll('[data-metric]').forEach(btn => {
       btn.addEventListener('click', () => {
         selectedMetric = btn.getAttribute('data-metric');
-        render(mount);
+        render(mount, app);
       });
     });
 
@@ -704,21 +778,21 @@ window.Cadence.Views.Progress = (function () {
     if (timeExSel) {
       timeExSel.addEventListener('change', () => {
         selectedTimeExercise = timeExSel.value;
-        render(mount);
+        render(mount, app);
       });
     }
 
     mount.querySelectorAll('[data-time-metric]').forEach(btn => {
       btn.addEventListener('click', () => {
         selectedTimeMetric = btn.getAttribute('data-time-metric');
-        render(mount);
+        render(mount, app);
       });
     });
 
     mount.querySelectorAll('[data-pr-filter]').forEach(btn => {
       btn.addEventListener('click', () => {
         prSplitFilter = btn.getAttribute('data-pr-filter');
-        render(mount);
+        render(mount, app);
       });
     });
   }

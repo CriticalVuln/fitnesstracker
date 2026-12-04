@@ -1647,6 +1647,97 @@ input[type="number"] {
   color: var(--olive);
 }
 
+.timer-display-btn {
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px dashed transparent;
+  transition: background-color var(--dur-fast), border-color var(--dur-fast);
+  cursor: pointer;
+}
+
+.timer-display-btn:hover {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+}
+
+/* Inline Active Workout Card on Today (#/today) */
+.today-workout-card {
+  scroll-margin-top: calc(var(--nav-height) + 16px);
+  transition: border-color var(--dur-med) var(--ease-out), box-shadow var(--dur-med) var(--ease-out);
+}
+
+.today-workout-card.is-expanded {
+  padding: 24px 24px 22px;
+  border-color: var(--border-soft);
+  box-shadow: var(--shadow-sm);
+  border-top: 3px solid var(--today-split-color, var(--accent));
+}
+
+.today-wk-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.today-wk-actions .btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.today-wk-head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 16px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.today-wk-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.today-wk-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.inline-workout-body {
+  gap: 16px;
+}
+
+.inline-workout-body .exercise-card {
+  background: var(--bg-canvas);
+  box-shadow: none;
+  padding: 16px 18px;
+}
+
+.inline-workout-body .set-input {
+  background: var(--bg-surface);
+}
+
+.inline-workout-body .set-check {
+  background: var(--bg-surface);
+}
+
+.inline-workout-body .set-check.is-checked {
+  background: var(--olive);
+}
+
+.inline-workout-foot {
+  padding-top: 16px;
+  margin-top: 4px;
+  border-top: 1px solid var(--border-hairline);
+}
+
 .btn-olive-soft {
   background: var(--olive-soft);
   color: var(--olive);
@@ -2285,6 +2376,54 @@ body.is-modal-open {
     flex-direction: column;
     align-items: stretch;
     gap: 16px;
+  }
+
+  .today-wk-actions {
+    width: 100%;
+  }
+
+  .today-wk-actions > .btn:first-child,
+  .today-wk-actions > a.btn:first-child {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .today-workout-card.is-expanded {
+    padding: 16px 12px 18px;
+  }
+
+  .today-wk-head {
+    padding-bottom: 13px;
+    margin-bottom: 14px;
+  }
+
+  .inline-workout-body .timer-bar {
+    padding: 12px 12px;
+    gap: 10px 12px;
+  }
+
+  .inline-workout-body .exercise-card {
+    padding: 14px 10px;
+    border-radius: var(--radius-sm);
+  }
+
+  .inline-workout-body .set-row,
+  .inline-workout-body .set-row.is-timed,
+  .inline-workout-body .set-row.is-cardio {
+    grid-template-columns: 24px minmax(0, 1fr) minmax(0, 0.84fr) 50px 32px 22px;
+    gap: 4px;
+    padding: 4px 1px;
+  }
+
+  .inline-workout-body .set-num {
+    width: 24px;
+    height: 24px;
+    font-size: 0.68rem;
+  }
+
+  .inline-workout-body .set-check {
+    width: 30px;
+    height: 30px;
   }
 
   .card {

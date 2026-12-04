@@ -27,12 +27,27 @@ window.Cadence.App = (function () {
   function parseHash() {
     const raw = (window.location.hash || '#/today').replace(/^#\/?/, '');
     const [pathPart, queryPart] = raw.split('?');
-    const id = (pathPart === 'session' || ROUTES.some(r => r.id === pathPart)) ? pathPart : 'today';
     const params = {};
     if (queryPart) {
       const sp = new URLSearchParams(queryPart);
       for (const [k, v] of sp.entries()) params[k] = v;
     }
+    // Redirect legacy routes cleanly so bookmarks never break
+    if (pathPart === 'session') {
+      return { id: 'today', params: { ...params, workout: '1' } };
+    }
+    if (pathPart === 'workouts' && params.tab === 'log') {
+      return { id: 'today', params: { ...params, workout: '1' } };
+    }
+    if (pathPart === 'workouts' && params.tab === 'history') {
+      history.replaceState(null, '', '#/progress?tab=history');
+      return { id: 'progress', params: { tab: 'history' } };
+    }
+    if (pathPart === 'workouts' && (params.tab === 'walks' || params.tab === 'movement')) {
+      history.replaceState(null, '', '#/progress?tab=walks');
+      return { id: 'progress', params: { tab: 'walks' } };
+    }
+    const id = ROUTES.some(r => r.id === pathPart) ? pathPart : 'today';
     return { id, params };
   }
 
@@ -117,7 +132,7 @@ window.Cadence.App = (function () {
     const setRunning = Boolean(activeSet);
     const topBtn = document.getElementById('topbar-session-btn');
     if (topBtn) {
-      if (running && currentRouteId !== 'session') {
+      if (running) {
         topBtn.hidden = false;
         topBtn.querySelector('[data-session-text]').textContent = U.formatElapsed(elapsedSec);
       } else {
@@ -181,10 +196,7 @@ window.Cadence.App = (function () {
 
   function renderRoute(scrollTop = false) {
     const { id, params } = parseHash();
-    const isSession = id === 'session';
-    const route = isSession
-      ? { id: 'session', narrow: false, title: 'Active Workout — Cadence' }
-      : (ROUTES.find(r => r.id === id) || ROUTES[0]);
+    const route = ROUTES.find(r => r.id === id) || ROUTES[0];
     const routeChanged = route.id !== currentRouteId;
     currentRouteId = route.id;
     document.title = route.title;
@@ -196,11 +208,10 @@ window.Cadence.App = (function () {
 
     const api = { getTimerState, startTimer, stopTimer, syncSessionTimerUI };
 
-    if (route.id === 'today') Views.Today.render(main, api);
-    else if (route.id === 'session') Views.Workouts.renderSession(main, api, params);
+    if (route.id === 'today') Views.Today.render(main, api, params);
     else if (route.id === 'weight') Views.Weight.render(main, api);
     else if (route.id === 'workouts') Views.Workouts.render(main, api, params);
-    else if (route.id === 'progress') Views.Progress.render(main, api);
+    else if (route.id === 'progress') Views.Progress.render(main, api, params);
     else if (route.id === 'goals') Views.Goals.render(main, api, params);
 
     if (routeChanged) {
@@ -210,7 +221,9 @@ window.Cadence.App = (function () {
 
     syncTimerUI();
     syncSessionTimerUI();
-    if (scrollTop) window.scrollTo({ top: 0, behavior: 'instant' });
+    if (scrollTop && !(route.id === 'today' && params && params.workout === '1')) {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
   }
 
   function boot() {
@@ -224,18 +237,24 @@ window.Cadence.App = (function () {
       });
     });
 
+    const jumpToTodayWorkout = () => {
+      if (currentRouteId === 'today' && Views.Today && Views.Today.expandAndScroll) {
+        const main = document.getElementById('main-content');
+        const api = { getTimerState, startTimer, stopTimer, syncSessionTimerUI };
+        Views.Today.expandAndScroll(main, api);
+      } else {
+        window.location.hash = '#/today?workout=1';
+      }
+    };
+
     const topTimerBtn = document.getElementById('topbar-timer-btn');
     if (topTimerBtn) {
-      topTimerBtn.addEventListener('click', () => {
-        window.location.hash = '#/session';
-      });
+      topTimerBtn.addEventListener('click', jumpToTodayWorkout);
     }
 
     const topSessionBtn = document.getElementById('topbar-session-btn');
     if (topSessionBtn) {
-      topSessionBtn.addEventListener('click', () => {
-        window.location.hash = '#/session';
-      });
+      topSessionBtn.addEventListener('click', jumpToTodayWorkout);
     }
 
     Store.subscribe(() => {

@@ -131,6 +131,7 @@ window.Cadence.Seed = (function () {
       weights: [],
       workouts: [],
       activities: [],
+      steps: [],
       schedule: getDefaultSchedule(),
       templates: getDefaultTemplates()
     };
@@ -422,6 +423,42 @@ window.Cadence.Seed = (function () {
       createdAt: Date.now() + a.d * 86400000 + a.h * 3600000
     })).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
 
+    const sampleSteps = [
+      { d: -30, s: 7420, note: '' },
+      { d: -29, s: 8850, note: 'Push day + walk' },
+      { d: -28, s: 6340, note: '' },
+      { d: -27, s: 9410, note: '' },
+      { d: -26, s: 7980, note: '' },
+      { d: -25, s: 10240, note: 'Legs + errands' },
+      { d: -24, s: 8620, note: '' },
+      { d: -22, s: 9150, note: '' },
+      { d: -21, s: 7210, note: '' },
+      { d: -20, s: 9880, note: 'Pull day + 2 mi walk' },
+      { d: -19, s: 8340, note: '' },
+      { d: -18, s: 11120, note: 'Long evening walk' },
+      { d: -17, s: 6890, note: '' },
+      { d: -16, s: 9540, note: '' },
+      { d: -14, s: 8920, note: '' },
+      { d: -13, s: 10460, note: '' },
+      { d: -12, s: 9780, note: '' },
+      { d: -11, s: 7640, note: '' },
+      { d: -10, s: 11380, note: 'Lunch + evening walks' },
+      { d: -9,  s: 9210, note: '' },
+      { d: -8,  s: 10890, note: 'Zone 2 run' },
+      { d: -7,  s: 9640, note: 'Sunday park walk' },
+      { d: -6,  s: 8870, note: '' },
+      { d: -5,  s: 11420, note: 'Two walks' },
+      { d: -4,  s: 11850, note: 'Jog + evening walk' },
+      { d: -3,  s: 9320, note: '' },
+      { d: -2,  s: 10180, note: '' },
+      { d: -1,  s: 11260, note: 'Morning, lunch & dinner walks' }
+    ].map((e, i) => ({
+      id: `st_seed_${i}`,
+      date: addDays(today, e.d),
+      steps: e.s,
+      note: e.note
+    }));
+
     return {
       version: 1,
       isDemo: true,
@@ -450,6 +487,7 @@ window.Cadence.Seed = (function () {
       weights,
       workouts,
       activities: sampleActivities,
+      steps: sampleSteps,
       schedule: getDefaultSchedule(),
       templates: getDefaultTemplates()
     };

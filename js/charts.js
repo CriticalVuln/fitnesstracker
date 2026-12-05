@@ -348,6 +348,233 @@ window.Cadence.Charts = (function () {
     overlay.addEventListener('pointerleave', hide);
   }
 
+  /* ---- 1b. Daily Steps Trend Chart (mirrors Weight Trend Chart) ---- */
+  function renderStepsChart(container, {
+    series,
+    rangeDays = 30,
+    showTrend = true,
+    showRaw = true
+  }) {
+    if (!container) return;
+    if (!series || !series.length) {
+      container.innerHTML = `
+        <div class="empty-state" style="padding:44px 20px;">
+          <div style="font-size:var(--text-sm);color:var(--ink-muted);">Log your daily steps on <a href="#/workouts?section=steps" style="color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px;">Workouts</a> to see your daily steps trend here.</div>
+        </div>
+      `;
+      return;
+    }
+
+    const today = U.todayKey();
+    let visible = series;
+    let startKey = series[0].date;
+    let endKey = series[series.length - 1].date > today ? series[series.length - 1].date : today;
+
+    if (rangeDays && rangeDays !== 'all') {
+      const cutoff = U.addDays(today, -(rangeDays - 1));
+      visible = series.filter(e => e.date >= cutoff);
+      startKey = cutoff;
+      if (!visible.length) {
+        visible = series.slice(-Math.min(series.length, 7));
+        startKey = visible[0].date;
+      }
+    } else if (visible.length === 1) {
+      startKey = U.addDays(visible[0].date, -6);
+      endKey = U.addDays(visible[0].date, 1);
+    }
+
+    const spanDays = Math.max(1, U.diffDays(startKey, endKey));
+    const W = 880;
+    const H = 265;
+    const pad = { top: 20, right: 24, bottom: 34, left: 54 };
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+
+    const yVals = [];
+    for (const e of visible) {
+      yVals.push(e.steps);
+      if (showTrend) yVals.push(e.trend);
+    }
+
+    let rawMin = Math.min(...yVals);
+    let rawMax = Math.max(...yVals);
+    if (rawMax - rawMin < 1000) {
+      rawMin = Math.max(0, rawMin - 600);
+      rawMax += 600;
+    } else {
+      const margin = (rawMax - rawMin) * 0.14;
+      rawMin = Math.max(0, rawMin - margin);
+      rawMax += margin;
+    }
+
+    const { lo: rawLo, hi, ticks: rawTicks } = niceTicks(rawMin, rawMax, 4);
+    const lo = Math.max(0, rawLo);
+    const ticks = rawTicks.filter(t => t >= lo - 0.01);
+
+    const xOfDate = (dateKey) => pad.left + (U.diffDays(startKey, dateKey) / spanDays) * plotW;
+    const yOfVal = (val) => pad.top + ((hi - val) / Math.max(1, hi - lo)) * plotH;
+
+    const fmtTick = (v) => {
+      if (v >= 1000) {
+        const k = v / 1000;
+        return `${Number.isInteger(k) ? k : k.toFixed(1)}k`;
+      }
+      return String(Math.round(v));
+    };
+
+    const gradId = `sgrad_${Math.random().toString(36).slice(2, 7)}`;
+    const strokeMain = '#637348';
+    const strokeSoft = '#9aa87f';
+
+    const xTickCount = 6;
+    const xTicks = [];
+    for (let i = 0; i <= xTickCount; i++) {
+      const dOff = Math.round((spanDays * i) / xTickCount);
+      const dk = U.addDays(startKey, dOff);
+      xTicks.push({ x: xOfDate(dk), label: U.formatDateShort(dk) });
+    }
+
+    const rawPts = visible.map(e => ({ x: xOfDate(e.date), y: yOfVal(e.steps), entry: e }));
+    const trendPts = visible.map(e => ({ x: xOfDate(e.date), y: yOfVal(e.trend), entry: e }));
+
+    const primaryPts = showTrend ? trendPts : rawPts;
+    const linePath = monotonePath(primaryPts);
+    const areaPath = primaryPts.length >= 2
+      ? `${linePath} L ${primaryPts[primaryPts.length - 1].x.toFixed(1)} ${(pad.top + plotH).toFixed(1)} L ${primaryPts[0].x.toFixed(1)} ${(pad.top + plotH).toFixed(1)} Z`
+      : '';
+
+    const rawLinePath = (!showTrend && showRaw)
+      ? linePath
+      : (showRaw && rawPts.length >= 2 ? rawPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ') : '');
+
+    const lastPt = primaryPts[primaryPts.length - 1];
+
+    container.innerHTML = `
+      <div class="chart-shell">
+        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily steps over time chart">
+          <defs>
+            <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="${strokeMain}" stop-opacity="0.18" />
+              <stop offset="100%" stop-color="${strokeMain}" stop-opacity="0.0" />
+            </linearGradient>
+          </defs>
+
+          ${ticks.map(t => {
+            const y = yOfVal(t);
+            return `
+              <line x1="${pad.left}" x2="${pad.left + plotW}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"
+                stroke="#ebe1d2" stroke-width="1" />
+              <text x="${pad.left - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end"
+                fill="#8c7b6b" font-size="11" style="font-variant-numeric:tabular-nums;">${fmtTick(t)}</text>
+            `;
+          }).join('')}
+
+          ${areaPath ? `<path d="${areaPath}" fill="url(#${gradId})" />` : ''}
+
+          ${showRaw && showTrend && rawLinePath ? `
+            <path d="${rawLinePath}" fill="none" stroke="${strokeSoft}" stroke-width="1.25" opacity="0.52" />
+          ` : ''}
+
+          ${showTrend && linePath ? `
+            <path d="${linePath}" fill="none" stroke="${strokeMain}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+          ` : (!showTrend && showRaw && linePath ? `
+            <path d="${linePath}" fill="none" stroke="${strokeMain}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+          ` : '')}
+
+          ${showRaw ? rawPts.map(p => `
+            <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${visible.length > 45 ? 2.8 : 3.8}"
+              fill="#fffdf9" stroke="${strokeMain}" stroke-width="1.9" opacity="${showTrend ? '0.88' : '1'}" />
+          `).join('') : ''}
+
+          ${lastPt ? `
+            <circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="5.5"
+              fill="${strokeMain}" stroke="#fffdf9" stroke-width="2.2" />
+          ` : ''}
+
+          ${xTicks.map((tk, i) => `
+            <text x="${tk.x.toFixed(1)}" y="${H - 8}"
+              text-anchor="${i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'}"
+              fill="#8c7b6b" font-size="10.8">${U.escapeHtml(tk.label)}</text>
+          `).join('')}
+
+          <line class="ch-crosshair" x1="0" x2="0" y1="${pad.top}" y2="${pad.top + plotH}"
+            stroke="${strokeMain}" stroke-width="1.2" stroke-dasharray="3 3" opacity="0" />
+          <circle class="ch-hover-dot" cx="0" cy="0" r="6" fill="${strokeMain}" stroke="#fffdf9" stroke-width="2.5" opacity="0" />
+
+          <rect class="ch-overlay" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" fill="transparent" style="cursor:crosshair;" />
+        </svg>
+        <div class="chart-tooltip" role="tooltip"></div>
+      </div>
+    `;
+
+    const shell = container.querySelector('.chart-shell');
+    const svg = shell.querySelector('svg');
+    const overlay = svg.querySelector('.ch-overlay');
+    const crosshair = svg.querySelector('.ch-crosshair');
+    const hoverDot = svg.querySelector('.ch-hover-dot');
+    const tooltip = shell.querySelector('.chart-tooltip');
+
+    const activePts = showRaw ? rawPts : trendPts;
+
+    function handleMove(clientX) {
+      const rect = svg.getBoundingClientRect();
+      const svgX = ((clientX - rect.left) / rect.width) * W;
+      let nearest = activePts[0];
+      let minDist = Infinity;
+      for (const p of activePts) {
+        const d = Math.abs(p.x - svgX);
+        if (d < minDist) {
+          minDist = d;
+          nearest = p;
+        }
+      }
+      if (!nearest) return;
+      const e = nearest.entry;
+
+      crosshair.setAttribute('x1', nearest.x.toFixed(1));
+      crosshair.setAttribute('x2', nearest.x.toFixed(1));
+      crosshair.setAttribute('opacity', '0.55');
+      hoverDot.setAttribute('cx', nearest.x.toFixed(1));
+      hoverDot.setAttribute('cy', nearest.y.toFixed(1));
+      hoverDot.setAttribute('opacity', '1');
+
+      const deltaStr = e.dayDelta !== null
+        ? `${e.dayDelta > 0 ? '+' : ''}${U.fmtNumber(e.dayDelta)}`
+        : '';
+
+      tooltip.innerHTML = `
+        <div class="chart-tooltip-date">${U.escapeHtml(U.formatDateMedium(e.date))}</div>
+        <div class="chart-tooltip-row"><span>Steps</span><strong class="tabular">${U.fmtNumber(e.steps)}</strong></div>
+        <div class="chart-tooltip-row"><span>7-day avg</span><span class="tabular">${U.fmtNumber(e.trend)}</span></div>
+        ${deltaStr ? `<div class="chart-tooltip-row"><span>vs prev</span><span class="tabular">${U.escapeHtml(deltaStr)}</span></div>` : ''}
+        ${e.note ? `<div class="chart-tooltip-note">${U.escapeHtml(e.note)}</div>` : ''}
+      `;
+      tooltip.classList.add('is-visible');
+
+      const pxX = (nearest.x / W) * rect.width;
+      const pxY = (nearest.y / H) * rect.height;
+      const clampedX = Math.max(92, Math.min(rect.width - 92, pxX));
+      tooltip.style.left = `${clampedX}px`;
+      tooltip.style.top = `${Math.max(12, pxY - 14)}px`;
+      if (pxY < 96) {
+        tooltip.style.transform = 'translate(-50%, 16px)';
+        tooltip.style.top = `${pxY + 8}px`;
+      } else {
+        tooltip.style.transform = 'translate(-50%, -100%)';
+      }
+    }
+
+    function hide() {
+      crosshair.setAttribute('opacity', '0');
+      hoverDot.setAttribute('opacity', '0');
+      tooltip.classList.remove('is-visible');
+    }
+
+    overlay.addEventListener('pointermove', (ev) => handleMove(ev.clientX));
+    overlay.addEventListener('pointerdown', (ev) => handleMove(ev.clientX));
+    overlay.addEventListener('pointerleave', hide);
+  }
+
   /* ---- 2. Exercise Progression Line Chart ---- */
   function renderExerciseChart(container, points, {
     color = '#c85a32',
@@ -823,6 +1050,7 @@ window.Cadence.Charts = (function () {
 
   return {
     renderWeightChart,
+    renderStepsChart,
     renderExerciseChart,
     renderDualTrendChart,
     renderWeeklyBarsChart,

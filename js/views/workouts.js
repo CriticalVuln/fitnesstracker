@@ -2667,6 +2667,185 @@ window.Cadence.Views.Workouts = (function () {
     });
   }
 
+  /* ---- Daily Total Steps Card & Past Steps Modal (Workouts page) ---- */
+  function openPastStepsModal() {
+    const renderList = (card) => {
+      const entries = [...(Store.getState().steps || [])].sort((a, b) => b.date.localeCompare(a.date));
+      const body = card.querySelector('#past-steps-list');
+      if (!body) return;
+      if (!entries.length) {
+        body.innerHTML = `<div style="font-size:var(--text-sm);color:var(--ink-muted);padding:16px 0;text-align:center;">No daily step entries logged yet.</div>`;
+        return;
+      }
+      body.innerHTML = `
+        <div class="table-wrap" style="max-height:360px;overflow-y:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th class="th-right">Steps</th>
+                <th>Note</th>
+                <th class="th-right"></th>
+              </tr>
+            </thead>
+            <tbody>
+              ${entries.map(e => `
+                <tr>
+                  <td style="white-space:nowrap;font-weight:600;">${U.escapeHtml(U.formatDateMedium(e.date))}</td>
+                  <td class="td-right tabular" style="font-weight:650;">${U.fmtNumber(e.steps)}</td>
+                  <td style="font-size:var(--text-xs);color:var(--ink-secondary);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${U.escapeHtml(e.note || '—')}</td>
+                  <td class="td-right" style="white-space:nowrap;">
+                    <button type="button" class="btn-icon" data-del-step="${e.id}" aria-label="Delete step entry" title="Delete">${Icons.trash}</button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+      body.querySelectorAll('[data-del-step]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          Store.deleteSteps(btn.getAttribute('data-del-step'));
+          UI.toast('Step entry removed', 'trash');
+          renderList(card);
+        });
+      });
+    };
+
+    UI.openModal({
+      title: 'Past daily steps',
+      maxWidth: 520,
+      bodyHtml: `<div id="past-steps-list"></div>`,
+      footerHtml: `<button type="button" class="btn btn-secondary" data-modal-close>Done</button>`,
+      onMount(card) {
+        renderList(card);
+      }
+    });
+  }
+
+  function renderDailyStepsCard(mount, state) {
+    const slot = mount.querySelector('#workouts-steps-slot');
+    if (!slot) return;
+
+    const today = U.todayKey();
+    const stepsList = state.steps || [];
+    const series = U.computeStepsTrendSeries(stepsList);
+    const todayEntry = stepsList.find(s => s.date === today) || null;
+    const latestEntry = series.length ? series[series.length - 1] : null;
+    const last7Cutoff = U.addDays(today, -6);
+    const last7 = series.filter(e => e.date >= last7Cutoff);
+    const avg7 = last7.length ? Math.round(last7.reduce((s, e) => s + e.steps, 0) / last7.length) : null;
+    const bestEntry = series.length ? series.reduce((a, b) => (b.steps > a.steps ? b : a)) : null;
+
+    const badgeHtml = todayEntry
+      ? `<span class="badge badge-olive tabular">${Icons.check} ${U.fmtNumber(todayEntry.steps)} steps today</span>`
+      : (latestEntry
+          ? `<span class="badge badge-neutral tabular">Last: ${U.escapeHtml(U.formatRelativeDay(latestEntry.date))} · ${U.fmtNumber(latestEntry.steps)}</span>`
+          : `<span class="badge badge-neutral">Not logged today</span>`);
+
+    slot.innerHTML = `
+      <section class="card card-compact" id="workouts-steps-section" aria-label="Log daily total steps">
+        <div class="card-header" style="margin-bottom:14px;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h2 class="card-title" style="font-size:1.15rem;">Daily steps</h2>
+              ${badgeHtml}
+            </div>
+            <div style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:2px;">
+              Log your total step count for the day — updates your trend chart on Exercises automatically.
+            </div>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            ${stepsList.length ? `<button type="button" class="btn btn-ghost btn-sm" id="btn-past-steps">Past entries (${stepsList.length})</button>` : ''}
+            <a href="#/exercises?section=steps" class="card-link" style="font-size:var(--text-xs);">Steps chart ${Icons.arrowRight}</a>
+          </div>
+        </div>
+
+        <form id="wk-steps-form" class="steps-inline-form">
+          <div class="field">
+            <label class="field-label" for="wk-steps-val">Total steps</label>
+            <div class="input-with-unit">
+              <input
+                type="number"
+                id="wk-steps-val"
+                class="input tabular"
+                min="0"
+                max="200000"
+                step="1"
+                placeholder="e.g. 8500"
+                value="${todayEntry ? todayEntry.steps : ''}"
+                required
+              />
+              <span class="input-unit-tag">steps</span>
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="wk-steps-date">Date</label>
+            <input type="date" id="wk-steps-date" class="input" value="${today}" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="wk-steps-note">Note (optional)</label>
+            <input
+              type="text"
+              id="wk-steps-note"
+              class="input"
+              maxlength="120"
+              placeholder="e.g. 2 mi walk + errands"
+              value="${U.escapeHtml(todayEntry ? todayEntry.note : '')}"
+            />
+          </div>
+          <div class="steps-inline-submit">
+            <button type="submit" class="btn btn-primary" id="wk-steps-submit">
+              ${Icons.check} ${todayEntry ? 'Update steps' : 'Save steps'}
+            </button>
+          </div>
+        </form>
+
+        ${series.length ? `
+          <div class="steps-meta-strip tabular">
+            ${avg7 !== null ? `<span>7-day avg: <strong>${U.fmtNumber(avg7)}</strong> steps/day</span>` : ''}
+            ${bestEntry ? `<span>Best day: <strong>${U.fmtNumber(bestEntry.steps)}</strong> (${U.escapeHtml(U.formatDateShort(bestEntry.date))})</span>` : ''}
+            <span>Total days logged: <strong>${series.length}</strong></span>
+          </div>
+        ` : ''}
+      </section>
+    `;
+
+    const valInp = slot.querySelector('#wk-steps-val');
+    const dateInp = slot.querySelector('#wk-steps-date');
+    const noteInp = slot.querySelector('#wk-steps-note');
+    const submitBtn = slot.querySelector('#wk-steps-submit');
+
+    dateInp.addEventListener('change', () => {
+      const picked = dateInp.value || today;
+      const existing = (Store.getState().steps || []).find(s => s.date === picked);
+      valInp.value = existing ? existing.steps : '';
+      noteInp.value = existing ? (existing.note || '') : '';
+      submitBtn.innerHTML = `${Icons.check} ${existing ? 'Update steps' : 'Save steps'}`;
+    });
+
+    slot.querySelector('#wk-steps-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const raw = valInp.value.trim();
+      const num = Math.round(Number(raw));
+      if (raw === '' || !Number.isFinite(num) || num < 0) {
+        UI.toast('Enter a valid step count', 'x');
+        return;
+      }
+      const dateVal = dateInp.value || today;
+      const noteVal = noteInp.value.trim();
+      const rec = Store.upsertSteps({ date: dateVal, steps: num, note: noteVal });
+      if (rec) {
+        UI.toast(`Saved ${U.fmtNumber(rec.steps)} steps for ${U.formatRelativeDay(rec.date)}`);
+      }
+    });
+
+    const pastBtn = slot.querySelector('#btn-past-steps');
+    if (pastBtn) {
+      pastBtn.addEventListener('click', openPastStepsModal);
+    }
+  }
+
   /* ---- Workouts Page (#/workouts) — Pure Weekly Schedule & Routine Setup ---- */
   function render(mount, app, params = {}) {
     if (params.split && U.SPLIT_ORDER.includes(params.split)) {
@@ -2686,11 +2865,25 @@ window.Cadence.Views.Workouts = (function () {
           </div>
         </header>
 
+        <div id="workouts-steps-slot"></div>
         <div id="workouts-tab-body"></div>
       </div>
     `;
 
+    renderDailyStepsCard(mount, state);
     renderRoutinesTab(mount, state, app);
+
+    if (params && params.section === 'steps') {
+      history.replaceState(null, '', '#/workouts');
+      const sec = mount.querySelector('#workouts-steps-section');
+      if (sec) {
+        requestAnimationFrame(() => {
+          sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          const inp = sec.querySelector('#wk-steps-val');
+          if (inp) inp.focus();
+        });
+      }
+    }
   }
 
   /* ---- Inline Active Workout Session Helpers (embedded in Today's card) ---- */

@@ -20,6 +20,9 @@ window.Cadence.Views.Exercises = (function () {
   let showSecondary = true;
   let secondaryMetric = '1rm'; // '1rm' | 'volume' | 'reps'
   let tempoMetric = 'avg'; // 'avg' | 'total' | 'per_rep'
+  let stepsRangeDays = 30; // 14 | 30 | 90 | 'all'
+  let showStepsTrend = true;
+  let showStepsRaw = true;
 
   function buildCatalog(workouts, templates) {
     const map = new Map();
@@ -730,6 +733,20 @@ window.Cadence.Views.Exercises = (function () {
     const cueText = currentEx ? buildProgressionCue(currentEx, completed, isWeighted, unit, dUnit) : '';
     const tableRows = [...rangeAnalyzed].reverse();
 
+    // Daily steps trend series & range stats
+    const stepsSeries = U.computeStepsTrendSeries(state.steps || []);
+    const stepsRangeSeries = stepsRangeDays === 'all'
+      ? stepsSeries
+      : stepsSeries.filter(e => e.date >= U.addDays(today, -(stepsRangeDays - 1)));
+    const stepsPool = stepsRangeSeries.length ? stepsRangeSeries : stepsSeries;
+    const stepsAvg = stepsPool.length
+      ? Math.round(stepsPool.reduce((s, e) => s + e.steps, 0) / stepsPool.length)
+      : null;
+    const stepsTotal = stepsPool.reduce((s, e) => s + e.steps, 0);
+    const stepsHigh = stepsPool.length ? stepsPool.reduce((a, b) => (b.steps > a.steps ? b : a)) : null;
+    const stepsLow = stepsPool.length ? stepsPool.reduce((a, b) => (b.steps < a.steps ? b : a)) : null;
+    const latestStep = stepsSeries.length ? stepsSeries[stepsSeries.length - 1] : null;
+
     mount.innerHTML = `
       <div class="page-view stack-md">
         <header class="page-header">
@@ -1006,8 +1023,72 @@ window.Cadence.Views.Exercises = (function () {
             </section>
           `}
         `}
+
+        <!-- Daily Steps Over Time Line Chart (mirrors Weight Trend Chart) -->
+        <section class="card" id="steps-chart-section" aria-label="Daily steps over time">
+          <div class="card-header">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <h2 class="card-title">Daily steps over time</h2>
+                ${latestStep ? `<span class="badge badge-olive tabular">Latest: ${U.fmtNumber(latestStep.steps)} (${U.escapeHtml(U.formatRelativeDay(latestStep.date))})</span>` : ''}
+              </div>
+              <div class="chart-legend" role="group" aria-label="Toggle step chart layers" style="margin-top:8px;">
+                <button type="button" class="legend-toggle ${showStepsTrend ? '' : 'is-off'}" data-steps-layer="trend">
+                  <span class="legend-line" style="background:#637348;"></span>7-day trend
+                </button>
+                <button type="button" class="legend-toggle ${showStepsRaw ? '' : 'is-off'}" data-steps-layer="raw">
+                  <span class="legend-dot" style="border:1.5px solid #637348;background:#fffdf9;"></span>Daily steps
+                </button>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div class="segmented" role="group" aria-label="Steps time range">
+                ${[
+                  { k: 14, lbl: '14D' },
+                  { k: 30, lbl: '30D' },
+                  { k: 90, lbl: '90D' },
+                  { k: 'all', lbl: 'All' }
+                ].map(opt => `
+                  <button type="button" class="${stepsRangeDays === opt.k ? 'is-active' : ''}" data-steps-range="${opt.k}">${opt.lbl}</button>
+                `).join('')}
+              </div>
+              <a href="#/workouts?section=steps" class="btn btn-secondary btn-sm">${Icons.plus} Log steps</a>
+            </div>
+          </div>
+
+          <div id="ex-steps-chart-mount"></div>
+
+          ${stepsPool.length ? `
+            <div class="steps-chart-summary tabular">
+              <div>
+                <span class="steps-sum-label">Daily avg</span>
+                <strong class="steps-sum-val">${U.fmtNumber(stepsAvg)}</strong>
+              </div>
+              <div>
+                <span class="steps-sum-label">Highest day</span>
+                <strong class="steps-sum-val">${U.fmtNumber(stepsHigh.steps)} <span style="font-weight:500;color:var(--ink-muted);font-size:0.72rem;">(${U.escapeHtml(U.formatDateShort(stepsHigh.date))})</span></strong>
+              </div>
+              <div>
+                <span class="steps-sum-label">Lowest day</span>
+                <strong class="steps-sum-val">${U.fmtNumber(stepsLow.steps)} <span style="font-weight:500;color:var(--ink-muted);font-size:0.72rem;">(${U.escapeHtml(U.formatDateShort(stepsLow.date))})</span></strong>
+              </div>
+              <div>
+                <span class="steps-sum-label">Total (${stepsPool.length} ${stepsPool.length === 1 ? 'day' : 'days'})</span>
+                <strong class="steps-sum-val">${U.fmtNumber(stepsTotal)}</strong>
+              </div>
+            </div>
+          ` : ''}
+        </section>
       </div>
     `;
+
+    // Render Daily Steps SVG chart
+    Charts.renderStepsChart(mount.querySelector('#ex-steps-chart-mount'), {
+      series: stepsSeries,
+      rangeDays: stepsRangeDays,
+      showTrend: showStepsTrend,
+      showRaw: showStepsRaw
+    });
 
     // Render SVG charts
     if (currentEx && completed.length) {
@@ -1100,6 +1181,32 @@ window.Cadence.Views.Exercises = (function () {
         render(mount, app);
       });
     });
+
+    mount.querySelectorAll('[data-steps-range]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const val = btn.getAttribute('data-steps-range');
+        stepsRangeDays = val === 'all' ? 'all' : Number(val);
+        render(mount, app);
+      });
+    });
+
+    mount.querySelectorAll('[data-steps-layer]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const layer = btn.getAttribute('data-steps-layer');
+        if (layer === 'trend') showStepsTrend = !showStepsTrend;
+        if (layer === 'raw') showStepsRaw = !showStepsRaw;
+        if (!showStepsTrend && !showStepsRaw) showStepsTrend = true;
+        render(mount, app);
+      });
+    });
+
+    if (params && params.section === 'steps') {
+      history.replaceState(null, '', '#/exercises');
+      const sec = mount.querySelector('#steps-chart-section');
+      if (sec) {
+        requestAnimationFrame(() => sec.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      }
+    }
   }
 
   return { render };

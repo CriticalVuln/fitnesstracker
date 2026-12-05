@@ -56,6 +56,7 @@ window.Cadence.Cloud = (function () {
   let syncedWeights = new Map();
   let syncedWorkouts = new Map();
   let syncedActivities = new Map();
+  let syncedSteps = new Map();
 
   let status = {
     supported: false,
@@ -271,6 +272,21 @@ window.Cadence.Cloud = (function () {
     };
   }
 
+  function serializeStep(st, updatedAt) {
+    if (!st || typeof st !== 'object') return null;
+    const id = String(st.id || '').trim().slice(0, 64);
+    const date = cleanDateKey(st.date, '');
+    const stepsNum = Number(st.steps);
+    if (!id || !date || !Number.isFinite(stepsNum) || stepsNum < 0) return null;
+    return {
+      id,
+      date,
+      steps: Math.max(0, Math.min(200000, Math.round(stepsNum))),
+      note: String(st.note || '').slice(0, 200),
+      updatedAt: Number.isFinite(updatedAt) ? updatedAt : Date.now()
+    };
+  }
+
   function fpProfile(st) {
     return JSON.stringify(serializeProfile(st, 0));
   }
@@ -290,11 +306,17 @@ window.Cadence.Cloud = (function () {
     return s ? JSON.stringify(s) : '';
   }
 
+  function fpStep(st) {
+    const s = serializeStep(st, 0);
+    return s ? JSON.stringify(s) : '';
+  }
+
   function fpState(st) {
     const wList = (st.weights || []).map(fpWeight).filter(Boolean).sort();
     const wkList = (st.workouts || []).map(fpWorkout).filter(Boolean).sort();
     const aList = (st.activities || []).map(fpActivity).filter(Boolean).sort();
-    return `${fpProfile(st)}|${wList.join(';')}|${wkList.join(';')}|${aList.join(';')}`;
+    const sList = (st.steps || []).map(fpStep).filter(Boolean).sort();
+    return `${fpProfile(st)}|${wList.join(';')}|${wkList.join(';')}|${aList.join(';')}|${sList.join(';')}`;
   }
 
   function hasNonSeedLocalRecords(st) {
@@ -302,7 +324,8 @@ window.Cadence.Cloud = (function () {
     const anyCustomWeight = (st.weights || []).some(w => w.id && !String(w.id).startsWith('w_seed_'));
     const anyCustomWorkout = (st.workouts || []).some(wk => wk.id && !String(wk.id).startsWith('wk_seed_'));
     const anyCustomActivity = (st.activities || []).some(a => a.id && !String(a.id).startsWith('act_seed_'));
-    return anyCustomWeight || anyCustomWorkout || anyCustomActivity;
+    const anyCustomStep = (st.steps || []).some(s => s.id && !String(s.id).startsWith('st_seed_'));
+    return anyCustomWeight || anyCustomWorkout || anyCustomActivity || anyCustomStep;
   }
 
   function isRealUserState(st) {
@@ -315,7 +338,8 @@ window.Cadence.Cloud = (function () {
     return Boolean(
       (st.weights && st.weights.length) ||
       (st.workouts && st.workouts.length) ||
-      (st.activities && st.activities.length)
+      (st.activities && st.activities.length) ||
+      (st.steps && st.steps.length)
     );
   }
 
@@ -364,6 +388,9 @@ window.Cadence.Cloud = (function () {
     const activities = Array.from(syncedActivities.values())
       .map(stripUpdatedAt)
       .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
+    const steps = Array.from(syncedSteps.values())
+      .map(stripUpdatedAt)
+      .sort((a, b) => a.date.localeCompare(b.date));
 
     return {
       version: 1,
@@ -375,7 +402,8 @@ window.Cadence.Cloud = (function () {
       templates: { ...(syncedProfile.templates || {}) },
       weights,
       workouts,
-      activities
+      activities,
+      steps
     };
   }
 
@@ -395,6 +423,11 @@ window.Cadence.Cloud = (function () {
     for (const a of (st.activities || [])) {
       const sa = serializeActivity(a, now);
       if (sa) syncedActivities.set(sa.id, sa);
+    }
+    syncedSteps = new Map();
+    for (const s of (st.steps || [])) {
+      const ss = serializeStep(s, now);
+      if (ss) syncedSteps.set(ss.id, ss);
     }
   }
 
@@ -460,7 +493,25 @@ window.Cadence.Cloud = (function () {
       }
     }
 
-    return { ops, nextProfile, nextWeights, nextWorkouts, nextActivities };
+    // Steps diff
+    const nextSteps = new Map();
+    for (const s of (targetState.steps || [])) {
+      const ss = serializeStep(s, now);
+      if (ss) nextSteps.set(ss.id, ss);
+    }
+    for (const [id, ss] of nextSteps.entries()) {
+      const prev = syncedSteps.get(id);
+      if (!prev || fpStep(prev) !== fpStep(ss)) {
+        ops.push({ type: 'set', ref: subDocRef(uid, 'steps', id), data: ss });
+      }
+    }
+    for (const id of syncedSteps.keys()) {
+      if (!nextSteps.has(id)) {
+        ops.push({ type: 'delete', ref: subDocRef(uid, 'steps', id) });
+      }
+    }
+
+    return { ops, nextProfile, nextWeights, nextWorkouts, nextActivities, nextSteps };
   }
 
   function mergeStates(cloudState, localState) {
@@ -494,13 +545,23 @@ window.Cadence.Cloud = (function () {
     const activities = Array.from(actMap.values())
       .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
 
+    const stepsByDate = new Map();
+    for (const s of (localState.steps || [])) {
+      if (s && s.date) stepsByDate.set(s.date, s);
+    }
+    for (const s of (cloudState.steps || [])) {
+      if (s && s.date) stepsByDate.set(s.date, s);
+    }
+    const steps = Array.from(stepsByDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+
     return {
       ...cloudState,
       isDemo: false,
       demoBannerDismissed: true,
       weights,
       workouts,
-      activities
+      activities,
+      steps
     };
   }
 
@@ -551,7 +612,7 @@ window.Cadence.Cloud = (function () {
     const uid = activeUid;
     const current = Store.getState();
     const now = Date.now();
-    const { ops, nextProfile, nextWeights, nextWorkouts, nextActivities } = buildDiffOps(uid, current, now);
+    const { ops, nextProfile, nextWeights, nextWorkouts, nextActivities, nextSteps } = buildDiffOps(uid, current, now);
 
     if (!ops.length) {
       if (status.syncState === 'syncing') {
@@ -570,6 +631,7 @@ window.Cadence.Cloud = (function () {
         syncedWeights = nextWeights;
         syncedWorkouts = nextWorkouts;
         syncedActivities = nextActivities;
+        syncedSteps = nextSteps;
         emitStatus({
           syncState: navigator.onLine ? 'synced' : 'offline',
           lastSyncedAt: Date.now(),
@@ -695,7 +757,23 @@ window.Cadence.Cloud = (function () {
       }
     }, handleSnapshotError);
 
-    unsubSnapshots = [uProfile, uWeights, uWorkouts, uActivities];
+    const uSteps = fsMod.onSnapshot(subColRef(uid, 'steps'), (qs) => {
+      if (activeUid !== uid) return;
+      const next = new Map();
+      qs.forEach(d => next.set(d.id, d.data()));
+      syncedSteps = next;
+      if (!qs.metadata.hasPendingWrites) {
+        applyMirrorToLocalIfChanged();
+        emitStatus({
+          syncState: navigator.onLine ? 'synced' : 'offline',
+          lastSyncedAt: Date.now(),
+          error: '',
+          errorCode: ''
+        });
+      }
+    }, handleSnapshotError);
+
+    unsubSnapshots = [uProfile, uWeights, uWorkouts, uActivities, uSteps];
   }
 
   async function hydrateAndBindUser(fbUser) {
@@ -706,6 +784,7 @@ window.Cadence.Cloud = (function () {
     syncedWeights = new Map();
     syncedWorkouts = new Map();
     syncedActivities = new Map();
+    syncedSteps = new Map();
 
     const userSummary = {
       uid,
@@ -727,11 +806,12 @@ window.Cadence.Cloud = (function () {
     explicitSignInRequested = false;
 
     try {
-      const [profileSnap, weightsSnap, workoutsSnap, activitiesSnap] = await Promise.all([
+      const [profileSnap, weightsSnap, workoutsSnap, activitiesSnap, stepsSnap] = await Promise.all([
         fsMod.getDoc(userDocRef(uid)),
         fsMod.getDocs(subColRef(uid, 'weights')),
         fsMod.getDocs(subColRef(uid, 'workouts')),
-        fsMod.getDocs(subColRef(uid, 'activities'))
+        fsMod.getDocs(subColRef(uid, 'activities')),
+        fsMod.getDocs(subColRef(uid, 'steps'))
       ]);
 
       if (activeUid !== uid) return;
@@ -743,6 +823,7 @@ window.Cadence.Cloud = (function () {
       weightsSnap.forEach(d => syncedWeights.set(d.id, d.data()));
       workoutsSnap.forEach(d => syncedWorkouts.set(d.id, d.data()));
       activitiesSnap.forEach(d => syncedActivities.set(d.id, d.data()));
+      stepsSnap.forEach(d => syncedSteps.set(d.id, d.data()));
 
       const localState = Store.getState();
       const cloudState = cloudExists ? buildStateFromMirrors() : null;
@@ -765,24 +846,26 @@ window.Cadence.Cloud = (function () {
             suppressLocalPush = false;
           }
         }
-        const { ops, nextProfile, nextWeights, nextWorkouts, nextActivities } = buildDiffOps(uid, uploadState, now);
+        const { ops, nextProfile, nextWeights, nextWorkouts, nextActivities, nextSteps } = buildDiffOps(uid, uploadState, now);
         await commitOps(ops);
         syncedProfile = nextProfile;
         syncedWeights = nextWeights;
         syncedWorkouts = nextWorkouts;
         syncedActivities = nextActivities;
+        syncedSteps = nextSteps;
         if (UI && isFreshSignIn) {
           UI.toast(localIsReal ? 'Signed in — synced your local data to the cloud' : 'Signed in — cloud sync is active', 'cloud');
         }
       } else if (!cloudIsReal && localIsReal) {
         // Cloud only had demo/sample data, while this device has real user logs — real data wins!
         const now = Date.now();
-        const { ops, nextProfile, nextWeights, nextWorkouts, nextActivities } = buildDiffOps(uid, localState, now);
+        const { ops, nextProfile, nextWeights, nextWorkouts, nextActivities, nextSteps } = buildDiffOps(uid, localState, now);
         await commitOps(ops);
         syncedProfile = nextProfile;
         syncedWeights = nextWeights;
         syncedWorkouts = nextWorkouts;
         syncedActivities = nextActivities;
+        syncedSteps = nextSteps;
         if (UI && isFreshSignIn) {
           UI.toast('Signed in — uploaded your local data to the cloud', 'cloud');
         }
@@ -791,12 +874,13 @@ window.Cadence.Cloud = (function () {
         Store.createSnapshot('Before cloud sync merge', { silent: true });
         const merged = mergeStates(cloudState, localState);
         const now = Date.now();
-        const { ops, nextProfile, nextWeights, nextWorkouts, nextActivities } = buildDiffOps(uid, merged, now);
+        const { ops, nextProfile, nextWeights, nextWorkouts, nextActivities, nextSteps } = buildDiffOps(uid, merged, now);
         await commitOps(ops);
         syncedProfile = nextProfile;
         syncedWeights = nextWeights;
         syncedWorkouts = nextWorkouts;
         syncedActivities = nextActivities;
+        syncedSteps = nextSteps;
         suppressLocalPush = true;
         try {
           Store.applyRemoteState(merged);
@@ -933,6 +1017,7 @@ window.Cadence.Cloud = (function () {
             syncedWeights = new Map();
             syncedWorkouts = new Map();
             syncedActivities = new Map();
+            syncedSteps = new Map();
             emitStatus({
               ready: true,
               user: null,

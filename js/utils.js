@@ -279,6 +279,33 @@ window.Cadence.Utils = (function () {
     });
   }
 
+  function computeStepsTrendSeries(stepsList) {
+    // Returns sorted daily step entries with 7-day rolling window average (calendar days)
+    const sorted = [...(stepsList || [])]
+      .filter(e => e && e.date && Number.isFinite(Number(e.steps)))
+      .map(e => ({ ...e, steps: Math.max(0, Math.round(Number(e.steps))) }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    return sorted.map((entry, idx) => {
+      const windowVals = [];
+      for (let j = idx; j >= 0; j--) {
+        const gap = diffDays(sorted[j].date, entry.date);
+        if (gap >= 0 && gap <= 6) {
+          windowVals.push(sorted[j].steps);
+        } else if (gap > 6) {
+          break;
+        }
+      }
+      const avg = windowVals.reduce((s, v) => s + v, 0) / windowVals.length;
+      const prev = idx > 0 ? sorted[idx - 1].steps : null;
+      return {
+        ...entry,
+        trend: Math.round(avg),
+        rawTrend: avg,
+        dayDelta: prev !== null ? entry.steps - prev : null
+      };
+    });
+  }
+
   function getTargetWeightForDate(goal, dateKey) {
     if (!goal) return null;
     if (goal.mode === 'maintain') return Number(goal.targetWeight);
@@ -813,6 +840,7 @@ window.Cadence.Utils = (function () {
     formatSetTime,
     sortWeightsAsc,
     computeTrendSeries,
+    computeStepsTrendSeries,
     getTargetWeightForDate,
     linearRegressionSlopePerDay,
     computeWeighInStreak,

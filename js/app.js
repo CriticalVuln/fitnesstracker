@@ -8,6 +8,7 @@ window.Cadence.App = (function () {
   const U = window.Cadence.Utils;
   const Icons = window.Cadence.Icons;
   const Store = window.Cadence.Store;
+  const Cloud = window.Cadence.Cloud;
   const UI = window.Cadence.UI;
   const Views = window.Cadence.Views;
 
@@ -167,6 +168,213 @@ window.Cadence.App = (function () {
     syncTimerUI();
   }
 
+  function formatSyncClock(ms) {
+    if (!ms) return '';
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return '';
+    const diffSec = Math.floor((Date.now() - ms) / 1000);
+    if (diffSec < 45) return 'Just now';
+    const sameDay = U.toDateKey(d) === U.todayKey();
+    const timeStr = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return sameDay ? `Today, ${timeStr}` : `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${timeStr}`;
+  }
+
+  function renderAvatarHtml(user, size = 20) {
+    if (!user) return Icons.cloud;
+    const initial = U.escapeHtml(((user.displayName || user.email || 'C').trim()[0] || 'C').toUpperCase());
+    if (user.photoURL) {
+      return `<img src="${U.escapeHtml(user.photoURL)}" alt="" referrerpolicy="no-referrer" width="${size}" height="${size}" class="cloud-avatar-img" onerror="this.remove()" /><span class="cloud-avatar-fallback">${initial}</span>`;
+    }
+    return `<span class="cloud-avatar-fallback">${initial}</span>`;
+  }
+
+  function renderCloudShell(cloudState) {
+    const cs = cloudState || (Cloud ? Cloud.getStatus() : null);
+    if (!cs) return;
+
+    const btn = document.getElementById('topbar-account-btn');
+    const footerEl = document.getElementById('footer-sync-status');
+
+    if (btn) {
+      const avatarEl = btn.querySelector('[data-account-avatar]');
+      const labelEl = btn.querySelector('[data-account-label]');
+      const dotEl = btn.querySelector('[data-sync-dot]');
+
+      btn.classList.toggle('is-signed-in', Boolean(cs.user));
+
+      if (cs.user) {
+        const firstName = (cs.user.displayName || cs.user.email || 'Account').split(/[\s@]/)[0];
+        if (avatarEl) avatarEl.innerHTML = renderAvatarHtml(cs.user, 22);
+        if (labelEl) labelEl.textContent = firstName;
+        if (dotEl) {
+          dotEl.hidden = false;
+          dotEl.className = 'topbar-sync-dot';
+          if (cs.syncState === 'synced') dotEl.classList.add('is-synced');
+          else if (cs.syncState === 'syncing') dotEl.classList.add('is-syncing');
+          else if (cs.syncState === 'offline') dotEl.classList.add('is-offline');
+          else if (cs.syncState === 'error') dotEl.classList.add('is-error');
+        }
+        const statusWord = cs.syncState === 'syncing'
+          ? 'Syncing…'
+          : cs.syncState === 'offline'
+            ? 'Offline (saved locally)'
+            : cs.syncState === 'error'
+              ? 'Sync issue'
+              : 'Synced to cloud';
+        btn.title = `${cs.user.email || firstName} · ${statusWord}`;
+      } else {
+        if (avatarEl) avatarEl.innerHTML = cs.syncState === 'offline' ? Icons.cloudOff : Icons.cloud;
+        if (labelEl) labelEl.textContent = cs.syncState === 'initializing' ? 'Cloud…' : 'Sign in';
+        if (dotEl) dotEl.hidden = true;
+        btn.title = cs.supported
+          ? 'Sign in with Google to sync across devices'
+          : 'Stored locally in this browser';
+      }
+    }
+
+    if (footerEl) {
+      if (cs.user) {
+        const who = cs.user.email || cs.user.displayName || 'Google';
+        if (cs.syncState === 'offline') {
+          footerEl.textContent = `Offline · Saved locally (${who})`;
+        } else if (cs.syncState === 'syncing') {
+          footerEl.textContent = `Syncing to cloud · ${who}`;
+        } else if (cs.syncState === 'error') {
+          footerEl.textContent = `Cloud sync paused · Saved locally`;
+        } else {
+          footerEl.textContent = `Synced to cloud · ${who}`;
+        }
+      } else {
+        footerEl.textContent = 'Stored locally';
+      }
+    }
+  }
+
+  function openAccountModal() {
+    if (!Cloud) return;
+    let modalUnsub = null;
+
+    const buildBody = (cs) => {
+      if (!cs.supported) {
+        return `
+          <div class="stack-sm">
+            <p style="font-size:var(--text-sm);color:var(--ink-secondary);line-height:1.6;">
+              You opened Cadence directly from a local file (<code>file://</code>). Google Sign-In and cloud sync require running over <code>http://</code> or <code>https://</code>.
+            </p>
+            <div class="cloud-note-box">
+              Open Cadence from your hosted Vercel URL or double-click <code>start-server.bat</code> to sign in with Google and sync across your phone and PC. Your data here stays safely stored in this browser.
+            </div>
+          </div>
+        `;
+      }
+
+      if (!cs.user) {
+        return `
+          <div class="stack-md">
+            <p style="font-size:var(--text-sm);color:var(--ink-secondary);line-height:1.6;">
+              Sign in with Google to automatically sync your weigh-ins, workouts, custom routines, walks, and goal between your phone and computer.
+            </p>
+            <button type="button" class="btn-google" id="modal-google-signin" ${cs.syncState === 'initializing' ? 'disabled' : ''}>
+              ${Icons.google}
+              <span>${cs.syncState === 'initializing' ? 'Connecting to Firebase…' : 'Continue with Google'}</span>
+            </button>
+            ${cs.error ? `<div class="cloud-error-box">${U.escapeHtml(cs.error)}</div>` : ''}
+            <div class="cloud-note-box">
+              <strong>Already logged data in this browser?</strong> It will upload automatically to your account on your first sign-in, and your device keeps a local offline copy as fallback.
+            </div>
+          </div>
+        `;
+      }
+
+      const statusBadge = cs.syncState === 'syncing'
+        ? `<span class="badge badge-honey">Syncing…</span>`
+        : cs.syncState === 'offline'
+          ? `<span class="badge badge-neutral">Offline · Saved locally</span>`
+          : cs.syncState === 'error'
+            ? `<span class="badge badge-fig">Sync issue</span>`
+            : `<span class="badge badge-olive">${Icons.check} Synced</span>`;
+
+      const syncedTime = cs.lastSyncedAt ? `Last synced ${formatSyncClock(cs.lastSyncedAt)}` : 'Connected to Cloud Firestore';
+
+      return `
+        <div class="stack-md">
+          <div class="cloud-account-row">
+            <div class="cloud-account-avatar-lg">${renderAvatarHtml(cs.user, 42)}</div>
+            <div style="min-width:0;flex:1;">
+              <div style="font-weight:650;font-size:var(--text-sm);color:var(--ink-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                ${U.escapeHtml(cs.user.displayName || 'Google Account')}
+              </div>
+              <div style="font-size:var(--text-xs);color:var(--ink-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                ${U.escapeHtml(cs.user.email || '')}
+              </div>
+            </div>
+            ${statusBadge}
+          </div>
+
+          <div class="cloud-note-box">
+            <div style="font-weight:600;color:var(--ink-primary);margin-bottom:2px;">${U.escapeHtml(syncedTime)}</div>
+            <div>Changes save locally first and sync automatically in the background across every device signed into this Google account.</div>
+          </div>
+
+          ${cs.error ? `<div class="cloud-error-box">${U.escapeHtml(cs.error)}</div>` : ''}
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" id="modal-sync-now" ${cs.syncState === 'syncing' ? 'disabled' : ''}>
+              ${Icons.refresh} Sync now
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="modal-sign-out">
+              ${Icons.logout} Sign out
+            </button>
+          </div>
+        </div>
+      `;
+    };
+
+    const bindModalActions = (card, close) => {
+      const signInBtn = card.querySelector('#modal-google-signin');
+      if (signInBtn) {
+        signInBtn.addEventListener('click', async () => {
+          signInBtn.disabled = true;
+          const ok = await Cloud.signInWithGoogle();
+          if (ok) close();
+          else if (card.isConnected) signInBtn.disabled = false;
+        });
+      }
+      const syncBtn = card.querySelector('#modal-sync-now');
+      if (syncBtn) {
+        syncBtn.addEventListener('click', () => Cloud.syncNow());
+      }
+      const outBtn = card.querySelector('#modal-sign-out');
+      if (outBtn) {
+        outBtn.addEventListener('click', async () => {
+          await Cloud.signOut();
+          close();
+        });
+      }
+    };
+
+    const cs0 = Cloud.getStatus();
+    UI.openModal({
+      title: cs0.user ? 'Cloud sync & account' : 'Sync with Google',
+      maxWidth: 430,
+      bodyHtml: `<div id="cloud-modal-live">${buildBody(cs0)}</div>`,
+      onMount(card, close) {
+        bindModalActions(card, close);
+        modalUnsub = Cloud.subscribe((nextCs) => {
+          const live = card.querySelector('#cloud-modal-live');
+          if (!live || !card.isConnected) {
+            if (modalUnsub) { modalUnsub(); modalUnsub = null; }
+            return;
+          }
+          const titleEl = card.querySelector('#modal-title-el');
+          if (titleEl) titleEl.textContent = nextCs.user ? 'Cloud sync & account' : 'Sync with Google';
+          live.innerHTML = buildBody(nextCs);
+          bindModalActions(card, close);
+        });
+      }
+    });
+  }
+
   function renderNav() {
     const brandMark = document.getElementById('brand-mark');
     if (brandMark) brandMark.innerHTML = Icons.brand;
@@ -261,7 +469,24 @@ window.Cadence.App = (function () {
       topSessionBtn.addEventListener('click', jumpToTodayWorkout);
     }
 
-    Store.subscribe(() => {
+    const topAccountBtn = document.getElementById('topbar-account-btn');
+    if (topAccountBtn) {
+      topAccountBtn.addEventListener('click', openAccountModal);
+    }
+
+    if (Cloud) {
+      Cloud.subscribe((cs) => {
+        renderCloudShell(cs);
+        if (currentRouteId === 'goals') {
+          renderRoute(false);
+        }
+      });
+      renderCloudShell(Cloud.getStatus());
+      Cloud.init();
+    }
+
+    Store.subscribe((_state, meta) => {
+      if (meta && meta.silent) return;
       if (Views.Workouts && Views.Workouts.syncDraftAfterUnitChange) {
         Views.Workouts.syncDraftAfterUnitChange();
       }

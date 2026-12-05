@@ -1,0 +1,359 @@
+rules_version = '2';
+
+// ============================================================================
+// Cadence Personal Fitness Tracker — Cloud Firestore Security Rules
+// ============================================================================
+//
+// Assumed Data Model
+// ----------------------------------------------------------------------------
+// All data is strictly private per authenticated Firebase Auth user
+// (Google Sign-In). There are no public reads, no collection-level user
+// listing, and no cross-user access.
+//
+// 1. Collection: users/{userId}
+//    Document ID: Firebase Auth UID
+//    Access: Owner-only get, create, update, delete (list explicitly denied)
+//    Fields (all required; no extraneous keys allowed):
+//      - version: int (required, == 1)
+//      - isDemo: bool (required)
+//      - demoBannerDismissed: bool (required)
+//      - updatedAt: int | float (required, >= 0, epoch ms)
+//      - settings: map (required)
+//          - name: string (required, 0..64 chars)
+//          - unit: string (required, 'lbs' | 'kg')
+//          - height: string (0..16 chars) | number (0..300) (required)
+//          - showBmi: bool (required)
+//          - weeklyWorkoutGoal: number (required, 1..7)
+//          - weeklyWeighGoal: number (required, 1..7)
+//          - lastBackupAt: string (0..64 chars) | null (optional)
+//      - goal: map (required)
+//          - mode: string (required, 'lose' | 'gain' | 'maintain')
+//          - startWeight: number (required, > 0 && < 2000)
+//          - targetWeight: number (required, > 0 && < 2000)
+//          - startDate: string (required, YYYY-MM-DD, 10 chars)
+//          - targetDate: string (required, YYYY-MM-DD, 10 chars)
+//          - milestoneRewards: map (required, keys subset of '25'|'50'|'75'|'100',
+//            each present value string 0..120 chars)
+//      - schedule: map (required)
+//          - mode: string (required, 'weekly' | 'rotation')
+//          - days: map (required, keys subset of 'mon'..'sun',
+//            each present value in 'push'|'pull'|'legs'|'core'|'rest')
+//      - templates: map (required, keys subset of 'push'|'pull'|'legs'|'core',
+//        each present value list of size <= 40)
+//
+// 2. Subcollection: users/{userId}/weights/{weightId}
+//    Document ID: weightId (e.g. w_... or w_seed_...)
+//    Access: Owner-only read (get, list), create, update, delete
+//    Fields (all required; no extraneous keys allowed):
+//      - id: string (required, immutable, == weightId, 1..64 chars)
+//      - date: string (required, YYYY-MM-DD, 10 chars)
+//      - weight: number (required, > 0 && < 2000)
+//      - timeOfDay: string (required, 'morning' | 'afternoon' | 'evening' | '')
+//      - note: string (required, 0..200 chars)
+//      - updatedAt: number (required, >= 0)
+//
+// 3. Subcollection: users/{userId}/workouts/{workoutId}
+//    Document ID: workoutId (e.g. wk_... or wk_seed_...)
+//    Access: Owner-only read (get, list), create, update, delete
+//    Fields (all required; no extraneous keys allowed):
+//      - id: string (required, immutable, == workoutId, 1..64 chars)
+//      - date: string (required, YYYY-MM-DD, 10 chars)
+//      - split: string (required, 'push' | 'pull' | 'legs' | 'core')
+//      - durationMin: number (required, 0..1440)
+//      - note: string (required, 0..500 chars)
+//      - createdAt: number (required, >= 0; re-writable by owner for sample/backup restore)
+//      - exercises: list (required, size <= 50)
+//      - updatedAt: number (required, >= 0)
+//
+// 4. Subcollection: users/{userId}/activities/{activityId}
+//    Document ID: activityId (e.g. act_... or act_seed_...)
+//    Access: Owner-only read (get, list), create, update, delete
+//    Fields (all required; no extraneous keys allowed):
+//      - id: string (required, immutable, == activityId, 1..64 chars)
+//      - date: string (required, YYYY-MM-DD, 10 chars)
+//      - type: string (required, 'walk' | 'run')
+//      - durationMin: '' | number (required, 0..1440 when numeric)
+//      - distance: '' | number (required, 0..500 when numeric)
+//      - note: string (required, 0..200 chars)
+//      - createdAt: number (required, >= 0; re-writable by owner for sample/backup restore)
+//      - updatedAt: number (required, >= 0)
+// ============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ========================================================================
+    // Helper Functions
+    // ========================================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    function hasExactFields(data, fields) {
+      return data.keys().hasOnly(fields) && data.keys().hasAll(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    // Validates YYYY-MM-DD format (format check; logical calendar validation is client-side).
+    function isValidDateKey(val) {
+      return val is string &&
+        val.size() == 10 &&
+        val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ========================================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ========================================================================
+
+    function isValidSettings(s) {
+      return s is map &&
+        s.keys().hasOnly([
+          'name',
+          'unit',
+          'height',
+          'showBmi',
+          'weeklyWorkoutGoal',
+          'weeklyWeighGoal',
+          'lastBackupAt'
+        ]) &&
+        s.keys().hasAll([
+          'name',
+          'unit',
+          'height',
+          'showBmi',
+          'weeklyWorkoutGoal',
+          'weeklyWeighGoal'
+        ]) &&
+        isValidString(s.name, 0, 64) &&
+        s.unit is string && s.unit in ['lbs', 'kg'] &&
+        (
+          (s.height is string && s.height.size() <= 16) ||
+          (isNumber(s.height) && s.height >= 0 && s.height <= 300)
+        ) &&
+        s.showBmi is bool &&
+        isNumber(s.weeklyWorkoutGoal) && s.weeklyWorkoutGoal >= 1 && s.weeklyWorkoutGoal <= 7 &&
+        isNumber(s.weeklyWeighGoal) && s.weeklyWeighGoal >= 1 && s.weeklyWeighGoal <= 7 &&
+        (
+          !('lastBackupAt' in s) ||
+          s.lastBackupAt == null ||
+          isValidString(s.lastBackupAt, 0, 64)
+        );
+    }
+
+    function isValidMilestoneRewards(m) {
+      return m is map &&
+        m.keys().hasOnly(['25', '50', '75', '100']) &&
+        (!('25' in m) || isValidString(m['25'], 0, 120)) &&
+        (!('50' in m) || isValidString(m['50'], 0, 120)) &&
+        (!('75' in m) || isValidString(m['75'], 0, 120)) &&
+        (!('100' in m) || isValidString(m['100'], 0, 120));
+    }
+
+    function isValidGoal(g) {
+      return g is map &&
+        hasExactFields(g, [
+          'mode',
+          'startWeight',
+          'targetWeight',
+          'startDate',
+          'targetDate',
+          'milestoneRewards'
+        ]) &&
+        g.mode is string && g.mode in ['lose', 'gain', 'maintain'] &&
+        isNumber(g.startWeight) && g.startWeight > 0 && g.startWeight < 2000 &&
+        isNumber(g.targetWeight) && g.targetWeight > 0 && g.targetWeight < 2000 &&
+        isValidDateKey(g.startDate) &&
+        isValidDateKey(g.targetDate) &&
+        isValidMilestoneRewards(g.milestoneRewards);
+    }
+
+    function isValidScheduleDayValue(val) {
+      return val is string && val in ['push', 'pull', 'legs', 'core', 'rest'];
+    }
+
+    function isValidScheduleDays(d) {
+      return d is map &&
+        d.keys().hasOnly(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']) &&
+        (!('mon' in d) || isValidScheduleDayValue(d.mon)) &&
+        (!('tue' in d) || isValidScheduleDayValue(d.tue)) &&
+        (!('wed' in d) || isValidScheduleDayValue(d.wed)) &&
+        (!('thu' in d) || isValidScheduleDayValue(d.thu)) &&
+        (!('fri' in d) || isValidScheduleDayValue(d.fri)) &&
+        (!('sat' in d) || isValidScheduleDayValue(d.sat)) &&
+        (!('sun' in d) || isValidScheduleDayValue(d.sun));
+    }
+
+    function isValidSchedule(sc) {
+      return sc is map &&
+        hasExactFields(sc, ['mode', 'days']) &&
+        sc.mode is string && sc.mode in ['weekly', 'rotation'] &&
+        isValidScheduleDays(sc.days);
+    }
+
+    function isValidTemplates(t) {
+      return t is map &&
+        t.keys().hasOnly(['push', 'pull', 'legs', 'core']) &&
+        (!('push' in t) || isValidList(t.push, 40)) &&
+        (!('pull' in t) || isValidList(t.pull, 40)) &&
+        (!('legs' in t) || isValidList(t.legs, 40)) &&
+        (!('core' in t) || isValidList(t.core, 40));
+    }
+
+    function isValidUserDoc(data) {
+      return hasExactFields(data, [
+          'version',
+          'isDemo',
+          'demoBannerDismissed',
+          'settings',
+          'goal',
+          'schedule',
+          'templates',
+          'updatedAt'
+        ]) &&
+        data.version is int && data.version == 1 &&
+        data.isDemo is bool &&
+        data.demoBannerDismissed is bool &&
+        isValidSettings(data.settings) &&
+        isValidGoal(data.goal) &&
+        isValidSchedule(data.schedule) &&
+        isValidTemplates(data.templates) &&
+        isNumber(data.updatedAt) && data.updatedAt >= 0;
+    }
+
+    function isValidWeightDoc(data, weightId) {
+      return hasExactFields(data, [
+          'id',
+          'date',
+          'weight',
+          'timeOfDay',
+          'note',
+          'updatedAt'
+        ]) &&
+        isValidString(data.id, 1, 64) && data.id == weightId &&
+        isValidDateKey(data.date) &&
+        isNumber(data.weight) && data.weight > 0 && data.weight < 2000 &&
+        data.timeOfDay is string && data.timeOfDay in ['morning', 'afternoon', 'evening', ''] &&
+        isValidString(data.note, 0, 200) &&
+        isNumber(data.updatedAt) && data.updatedAt >= 0;
+    }
+
+    function isValidWorkoutDoc(data, workoutId) {
+      return hasExactFields(data, [
+          'id',
+          'date',
+          'split',
+          'durationMin',
+          'note',
+          'createdAt',
+          'exercises',
+          'updatedAt'
+        ]) &&
+        isValidString(data.id, 1, 64) && data.id == workoutId &&
+        isValidDateKey(data.date) &&
+        data.split is string && data.split in ['push', 'pull', 'legs', 'core'] &&
+        isNumber(data.durationMin) && data.durationMin >= 0 && data.durationMin <= 1440 &&
+        isValidString(data.note, 0, 500) &&
+        isNumber(data.createdAt) && data.createdAt >= 0 &&
+        isValidList(data.exercises, 50) &&
+        isNumber(data.updatedAt) && data.updatedAt >= 0;
+    }
+
+    function isValidActivityDoc(data, activityId) {
+      return hasExactFields(data, [
+          'id',
+          'date',
+          'type',
+          'durationMin',
+          'distance',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidString(data.id, 1, 64) && data.id == activityId &&
+        isValidDateKey(data.date) &&
+        data.type is string && data.type in ['walk', 'run'] &&
+        (
+          (data.durationMin is string && data.durationMin == '') ||
+          (isNumber(data.durationMin) && data.durationMin >= 0 && data.durationMin <= 1440)
+        ) &&
+        (
+          (data.distance is string && data.distance == '') ||
+          (isNumber(data.distance) && data.distance >= 0 && data.distance <= 500)
+        ) &&
+        isValidString(data.note, 0, 200) &&
+        isNumber(data.createdAt) && data.createdAt >= 0 &&
+        isNumber(data.updatedAt) && data.updatedAt >= 0;
+    }
+
+    // ========================================================================
+    // Collection Rules
+    // ========================================================================
+
+    match /users/{userId} {
+      // Strictly private user profile/config document; never allow listing /users.
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidUserDoc(request.resource.data);
+      allow update: if isOwner(userId) && isValidUserDoc(request.resource.data);
+      allow delete: if isOwner(userId);
+
+      match /weights/{weightId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidWeightDoc(request.resource.data, weightId);
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          isValidWeightDoc(request.resource.data, weightId);
+        allow delete: if isOwner(userId);
+      }
+
+      match /workouts/{workoutId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidWorkoutDoc(request.resource.data, workoutId);
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          isValidWorkoutDoc(request.resource.data, workoutId);
+        allow delete: if isOwner(userId);
+      }
+
+      match /activities/{activityId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidActivityDoc(request.resource.data, activityId);
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          isValidActivityDoc(request.resource.data, activityId);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // ========================================================================
+    // Explicit Default Deny
+    // ========================================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

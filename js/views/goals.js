@@ -9,6 +9,7 @@ window.Cadence.Views.Goals = (function () {
   const U = window.Cadence.Utils;
   const Icons = window.Cadence.Icons;
   const Store = window.Cadence.Store;
+  const Cloud = window.Cadence.Cloud;
   const UI = window.Cadence.UI;
 
   function renderPacePreview(container, draft, unit) {
@@ -212,6 +213,18 @@ window.Cadence.Views.Goals = (function () {
     });
 
     const snapshots = Store.getSnapshots();
+    const cloudStatus = Cloud ? Cloud.getStatus() : { supported: false, user: null, syncState: 'local', lastSyncedAt: null, error: '' };
+    const cloudBadgeHtml = !cloudStatus.supported
+      ? `<span class="badge badge-neutral">Local file mode</span>`
+      : cloudStatus.user
+        ? (cloudStatus.syncState === 'syncing'
+          ? `<span class="badge badge-honey">Syncing…</span>`
+          : cloudStatus.syncState === 'offline'
+            ? `<span class="badge badge-neutral">Offline · Saved locally</span>`
+            : cloudStatus.syncState === 'error'
+              ? `<span class="badge badge-fig">Sync issue</span>`
+              : `<span class="badge badge-olive">${Icons.check} Synced to cloud</span>`)
+        : `<span class="badge badge-neutral">Not signed in</span>`;
 
     mount.innerHTML = `
       <div class="page-view stack-md">
@@ -354,6 +367,60 @@ window.Cadence.Views.Goals = (function () {
             </div>
           </section>
         ` : ''}
+
+        <!-- Cloud Sync (Google Sign-In + Firestore) -->
+        <section class="card" id="cloud-sync-section">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Cloud sync</h2>
+              <div style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:2px;">Keep weigh-ins, workouts, and custom routines in sync across your phone and PC.</div>
+            </div>
+            ${cloudBadgeHtml}
+          </div>
+
+          ${!cloudStatus.supported ? `
+            <div class="cloud-note-box">
+              You opened Cadence directly from a local file (<code>file://</code>). Open it from your hosted URL or <code>start-server.bat</code> to sign in with Google and sync across devices.
+            </div>
+          ` : cloudStatus.user ? `
+            <div class="stack-sm">
+              <div class="cloud-account-row">
+                <div class="cloud-account-avatar-lg">
+                  ${cloudStatus.user.photoURL
+                    ? `<img src="${U.escapeHtml(cloudStatus.user.photoURL)}" alt="" referrerpolicy="no-referrer" width="42" height="42" class="cloud-avatar-img" onerror="this.remove()" />`
+                    : ''}
+                  <span class="cloud-avatar-fallback">${U.escapeHtml(((cloudStatus.user.displayName || cloudStatus.user.email || 'C').trim()[0] || 'C').toUpperCase())}</span>
+                </div>
+                <div style="min-width:0;flex:1;">
+                  <div style="font-weight:650;font-size:var(--text-sm);color:var(--ink-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                    ${U.escapeHtml(cloudStatus.user.displayName || 'Google Account')}
+                  </div>
+                  <div style="font-size:var(--text-xs);color:var(--ink-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                    ${U.escapeHtml(cloudStatus.user.email || '')}${cloudStatus.lastSyncedAt ? ` · Last synced ${U.escapeHtml(formatTimestamp(cloudStatus.lastSyncedAt))}` : ''}
+                  </div>
+                </div>
+                <div style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-cloud-sync-now" ${cloudStatus.syncState === 'syncing' ? 'disabled' : ''}>${Icons.refresh} Sync now</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-cloud-sign-out">${Icons.logout} Sign out</button>
+                </div>
+              </div>
+              ${cloudStatus.error ? `<div class="cloud-error-box">${U.escapeHtml(cloudStatus.error)}</div>` : ''}
+            </div>
+          ` : `
+            <div class="stack-sm">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+                <p style="font-size:var(--text-sm);color:var(--ink-secondary);line-height:1.55;max-width:440px;">
+                  Sign in once with Google. Any workouts, routines, or weigh-ins already saved in this browser upload automatically, and local storage stays active as an offline fallback.
+                </p>
+                <button type="button" class="btn-google" id="btn-cloud-google-signin" ${cloudStatus.syncState === 'initializing' ? 'disabled' : ''}>
+                  ${Icons.google}
+                  <span>${cloudStatus.syncState === 'initializing' ? 'Connecting…' : 'Continue with Google'}</span>
+                </button>
+              </div>
+              ${cloudStatus.error ? `<div class="cloud-error-box">${U.escapeHtml(cloudStatus.error)}</div>` : ''}
+            </div>
+          `}
+        </section>
 
         <!-- Safety & Backups (Plain-English Save & Revert) -->
         <section class="card" id="backups-section">
@@ -573,6 +640,20 @@ window.Cadence.Views.Goals = (function () {
       Store.updateSettings({ name, height, showBmi });
       UI.toast('Preferences saved');
     });
+
+    // Cloud sync actions
+    const googleSignInBtn = mount.querySelector('#btn-cloud-google-signin');
+    if (googleSignInBtn && Cloud) {
+      googleSignInBtn.addEventListener('click', () => Cloud.signInWithGoogle());
+    }
+    const cloudSyncNowBtn = mount.querySelector('#btn-cloud-sync-now');
+    if (cloudSyncNowBtn && Cloud) {
+      cloudSyncNowBtn.addEventListener('click', () => Cloud.syncNow());
+    }
+    const cloudSignOutBtn = mount.querySelector('#btn-cloud-sign-out');
+    if (cloudSignOutBtn && Cloud) {
+      cloudSignOutBtn.addEventListener('click', () => Cloud.signOut());
+    }
 
     // Data & backup actions
     mount.querySelector('#btn-exp-json').addEventListener('click', () => {

@@ -88,9 +88,16 @@ window.Cadence.Store = (function () {
     return state;
   }
 
-  function commit() {
+  function commit(meta = {}) {
     safeWrite(STORAGE_KEY, state);
-    for (const fn of listeners) fn(state);
+    const info = { source: meta.source || 'local', silent: Boolean(meta.silent) };
+    for (const fn of listeners) fn(state, info);
+  }
+
+  function applyRemoteState(remoteRaw) {
+    if (!remoteRaw || typeof remoteRaw !== 'object') return;
+    state = normalizeState(remoteRaw);
+    commit({ source: 'remote', silent: false });
   }
 
   function subscribe(fn) {
@@ -208,7 +215,7 @@ window.Cadence.Store = (function () {
   function updateTemplate(split, exercises, opts = {}) {
     state.templates[split] = exercises.map(ex => ({ ...ex }));
     if (opts.silent) {
-      safeWrite(STORAGE_KEY, state);
+      commit({ source: 'local', silent: true });
     } else {
       commit();
     }
@@ -522,6 +529,7 @@ window.Cadence.Store = (function () {
   return {
     getState,
     subscribe,
+    applyRemoteState,
     upsertWeight,
     deleteWeight,
     addWorkout,

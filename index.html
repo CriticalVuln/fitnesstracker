@@ -18,9 +18,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..600;1,9..144,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
   <!-- Modular Stylesheets -->
-  <link rel="stylesheet" href="css/tokens.css?v=20261204c" />
-  <link rel="stylesheet" href="css/layout.css?v=20261204c" />
-  <link rel="stylesheet" href="css/components.css?v=20261204c" />
+  <link rel="stylesheet" href="css/tokens.css?v=20261204d" />
+  <link rel="stylesheet" href="css/layout.css?v=20261204d" />
+  <link rel="stylesheet" href="css/components.css?v=20261204d" />
 </head>
 <body>
   <div class="app-shell">
@@ -49,6 +49,12 @@
             <button type="button" data-topbar-unit="lbs" class="is-active" aria-pressed="true">lbs</button>
             <button type="button" data-topbar-unit="kg" aria-pressed="false">kg</button>
           </div>
+
+          <button type="button" class="topbar-account" id="topbar-account-btn" aria-label="Account and cloud sync" title="Cloud sync &amp; account">
+            <span class="topbar-account-avatar" data-account-avatar></span>
+            <span class="topbar-account-label" data-account-label>Sign in</span>
+            <span class="topbar-sync-dot" data-sync-dot hidden></span>
+          </button>
         </div>
       </div>
     </header>
@@ -59,7 +65,7 @@
     <!-- Quiet Footer -->
     <footer class="app-footer">
       <span>Cadence · Daily weight &amp; Push / Pull / Legs / Core tracker</span>
-      <span>Stored locally · <a href="#/goals?section=backups" style="color:var(--ink-secondary);text-decoration:underline;text-underline-offset:3px;">Back up &amp; revert</a></span>
+      <span><span id="footer-sync-status">Stored locally</span> · <a href="#/goals?section=backups" style="color:var(--ink-secondary);text-decoration:underline;text-underline-offset:3px;">Back up &amp; revert</a></span>
     </footer>
 
     <!-- Mobile Bottom Navigation -->
@@ -71,17 +77,18 @@
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
   <!-- Zero-build Scripts (works directly over file:// and http://) -->
-  <script defer src="js/icons.js?v=20261204c"></script>
-  <script defer src="js/utils.js?v=20261204c"></script>
-  <script defer src="js/seed.js?v=20261204c"></script>
-  <script defer src="js/store.js?v=20261204c"></script>
-  <script defer src="js/charts.js?v=20261204c"></script>
-  <script defer src="js/ui.js?v=20261204c"></script>
-  <script defer src="js/views/today.js?v=20261204c"></script>
-  <script defer src="js/views/exercises.js?v=20261204c"></script>
-  <script defer src="js/views/workouts.js?v=20261204c"></script>
-  <script defer src="js/views/progress.js?v=20261204c"></script>
-  <script defer src="js/views/goals.js?v=20261204c"></script>
-  <script defer src="js/app.js?v=20261204c"></script>
+  <script defer src="js/icons.js?v=20261204d"></script>
+  <script defer src="js/utils.js?v=20261204d"></script>
+  <script defer src="js/seed.js?v=20261204d"></script>
+  <script defer src="js/store.js?v=20261204d"></script>
+  <script defer src="js/cloud.js?v=20261204d"></script>
+  <script defer src="js/charts.js?v=20261204d"></script>
+  <script defer src="js/ui.js?v=20261204d"></script>
+  <script defer src="js/views/today.js?v=20261204d"></script>
+  <script defer src="js/views/exercises.js?v=20261204d"></script>
+  <script defer src="js/views/workouts.js?v=20261204d"></script>
+  <script defer src="js/views/progress.js?v=20261204d"></script>
+  <script defer src="js/views/goals.js?v=20261204d"></script>
+  <script defer src="js/app.js?v=20261204d"></script>
 </body>
 </html>

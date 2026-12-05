@@ -1,0 +1,13 @@
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Cadence",
+        "supportEmail": "criticalvuln@gmail.com"
+      }
+    }
+  }
+}

@@ -47,20 +47,98 @@ window.Cadence.Views.Exercises = (function () {
   let showStepsRaw = true;
   let cleanExercisesWidgetsDrag = null;
 
-  function buildCatalog(workouts, templates, draft) {
+  function isGeneralWalkName(name) {
+    const clean = (name || '').trim();
+    return /^(walks?|walking)$/i.test(clean) ||
+      /^(pre[- ]?workout|post[- ]?workout|before[- ]?workout|after[- ]?workout|warm[- ]?up|cool[- ]?down)\s+walks?$/i.test(clean);
+  }
+
+  function buildCatalog(workouts, templates, draft, activities = []) {
     const map = new Map();
     const hiddenSet = new Set(Store.getHiddenExercises());
     const sortedAsc = [...workouts].sort(
       (a, b) => a.date.localeCompare(b.date) || (a.createdAt || 0) - (b.createdAt || 0)
     );
 
+    // Determine canonical Walk/Walks entry name (prefer user's routine/workout name if present, else 'Walks')
+    let walkDisplayName = '';
+    for (const sp of U.SPLIT_ORDER) {
+      for (const item of (templates && templates[sp]) || []) {
+        const nm = (item.name || '').trim();
+        if (/^walks?$/i.test(nm) || /^walking$/i.test(nm)) {
+          walkDisplayName = nm;
+          break;
+        }
+      }
+      if (walkDisplayName) break;
+    }
+    if (!walkDisplayName) {
+      for (const wk of sortedAsc) {
+        for (const ex of wk.exercises || []) {
+          const nm = (ex.name || '').trim();
+          if (/^walks?$/i.test(nm) || /^walking$/i.test(nm)) {
+            walkDisplayName = nm;
+            break;
+          }
+        }
+        if (walkDisplayName) break;
+      }
+    }
+    if (!walkDisplayName) walkDisplayName = 'Walks';
+    const walkKey = walkDisplayName.toLowerCase();
+    const isWalkHidden = hiddenSet.has(walkKey) || hiddenSet.has('walk') || hiddenSet.has('walks');
+
+    // Collect combined daily walk logs (before/after workout walks + Daily walks & runs) keyed by date
+    const walkDaysMap = new Map();
+    let walkTemplateItem = null;
+    const walkRoutineSplits = [];
+
+    function pushWalkDaySets(date, split, setsToAdd, workoutNote = '') {
+      if (!date || !setsToAdd.length) return;
+      if (!walkDaysMap.has(date)) {
+        walkDaysMap.set(date, {
+          workoutId: `walk_day_${date}`,
+          date,
+          split: split || 'core',
+          sets: [],
+          workoutNote: workoutNote || ''
+        });
+      }
+      const dayLog = walkDaysMap.get(date);
+      for (const s of setsToAdd) dayLog.sets.push(s);
+    }
+
     // 1. Saved workout history
     for (const wk of sortedAsc) {
-      for (const ex of wk.exercises || []) {
+      const exList = wk.exercises || [];
+      const nonWalkIndices = [];
+      exList.forEach((e, idx) => {
+        if (!isGeneralWalkName(e.name)) nonWalkIndices.push(idx);
+      });
+      const firstLiftIdx = nonWalkIndices.length ? nonWalkIndices[0] : -1;
+      const lastLiftIdx = nonWalkIndices.length ? nonWalkIndices[nonWalkIndices.length - 1] : -1;
+
+      exList.forEach((ex, exIdx) => {
         const cleanName = (ex.name || '').trim();
-        if (!cleanName) continue;
+        if (!cleanName) return;
+
+        if (isGeneralWalkName(cleanName)) {
+          if (isWalkHidden) return;
+          let timingTag = '';
+          if (firstLiftIdx >= 0 && exIdx < firstLiftIdx) timingTag = 'Before workout';
+          else if (lastLiftIdx >= 0 && exIdx > lastLiftIdx) timingTag = 'After workout';
+          else if (U.SPLIT_META[wk.split]) timingTag = `${U.SPLIT_META[wk.split].name} workout`;
+
+          const taggedSets = (ex.sets || []).map(s => ({
+            ...s,
+            contextTag: timingTag
+          }));
+          pushWalkDaySets(wk.date, wk.split, taggedSets, wk.note || '');
+          return;
+        }
+
         const key = cleanName.toLowerCase();
-        if (hiddenSet.has(key)) continue;
+        if (hiddenSet.has(key)) return;
         const exType = ex.type || 'strength';
         const exCat = resolveCategory(ex, cleanName, wk.split);
         if (!map.has(key)) {
@@ -93,6 +171,28 @@ window.Cadence.Views.Exercises = (function () {
           sets: ex.sets || [],
           workoutNote: wk.note || ''
         });
+      });
+    }
+
+    // 1b. Daily walks logged via Today's "Daily walks & runs" strip (state.activities)
+    const walkActsAsc = [...(activities || [])]
+      .filter(a => a && a.type === 'walk' && a.date)
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || 0) - (b.createdAt || 0));
+    if (!isWalkHidden) {
+      for (const a of walkActsAsc) {
+        const dur = a.durationMin !== '' && a.durationMin !== null && a.durationMin !== undefined && Number(a.durationMin) > 0
+          ? Number(a.durationMin)
+          : '';
+        const dist = a.distance !== '' && a.distance !== null && a.distance !== undefined && Number(a.distance) > 0
+          ? Number(a.distance)
+          : '';
+        pushWalkDaySets(a.date, 'core', [{
+          durationMin: dur,
+          distance: dist,
+          note: a.note || '',
+          contextTag: 'Daily walk',
+          done: true
+        }]);
       }
     }
 
@@ -101,6 +201,15 @@ window.Cadence.Views.Exercises = (function () {
       for (const item of (templates && templates[sp]) || []) {
         const cleanName = (item.name || '').trim();
         if (!cleanName) continue;
+
+        if (isGeneralWalkName(cleanName)) {
+          if (!isWalkHidden) {
+            if (!walkTemplateItem) walkTemplateItem = item;
+            if (!walkRoutineSplits.includes(sp)) walkRoutineSplits.push(sp);
+          }
+          continue;
+        }
+
         const key = cleanName.toLowerCase();
         if (hiddenSet.has(key)) continue;
         const itemType = item.type || 'strength';
@@ -131,11 +240,16 @@ window.Cadence.Views.Exercises = (function () {
     }
 
     // 3. Any custom exercises in the current active workout draft on Today
+    let walkInDraft = false;
     if (draft && Array.isArray(draft.exercises)) {
       const draftSplit = U.SPLIT_ORDER.includes(draft.split) ? draft.split : 'push';
       for (const ex of draft.exercises) {
         const cleanName = (ex.name || '').trim();
         if (!cleanName) continue;
+        if (isGeneralWalkName(cleanName)) {
+          if (!isWalkHidden) walkInDraft = true;
+          continue;
+        }
         const key = cleanName.toLowerCase();
         if (hiddenSet.has(key)) continue;
         if (!map.has(key)) {
@@ -154,6 +268,24 @@ window.Cadence.Views.Exercises = (function () {
           });
         }
       }
+    }
+
+    // Register the unified Walk/Walks entry if present in routines, workouts, daily walks, or draft
+    if (!isWalkHidden && (walkDaysMap.size > 0 || walkTemplateItem || walkInDraft)) {
+      const walkLogsAsc = [...walkDaysMap.values()].sort((a, b) => a.date.localeCompare(b.date));
+      map.set(walkKey, {
+        key: walkKey,
+        name: walkDisplayName,
+        split: walkRoutineSplits[0] || 'core',
+        category: 'cardio',
+        type: 'cardio',
+        muscle: 'Cardio',
+        isUnifiedWalk: true,
+        inRoutine: walkRoutineSplits.length > 0,
+        routineSplits: walkRoutineSplits,
+        templateItem: walkTemplateItem,
+        logs: walkLogsAsc
+      });
     }
 
     return [...map.values()];
@@ -350,11 +482,12 @@ window.Cadence.Views.Exercises = (function () {
   function render(mount, app, params = {}) {
     const state = Store.getState();
     const { workouts, templates, settings } = state;
+    const activities = state.activities || [];
     const unit = settings.unit;
     const dUnit = U.distUnit(unit);
     const today = U.todayKey();
 
-    const fullCatalog = buildCatalog(workouts, templates, Store.getDraft());
+    const fullCatalog = buildCatalog(workouts, templates, Store.getDraft(), activities);
     const hiddenExercises = Store.getHiddenExercises();
 
     if (params && params.name) {
@@ -1032,19 +1165,19 @@ window.Cadence.Views.Exercises = (function () {
             <section class="card" aria-label="Session log for ${U.escapeHtml(currentEx.name)}">
               <div class="card-header">
                 <div>
-                  <h2 class="card-title">Session log</h2>
+                  <h2 class="card-title">${currentEx.isUnifiedWalk ? 'Walk log' : 'Session log'}</h2>
                   <div style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:2px;" class="tabular">
-                    ${tableRows.length} ${tableRows.length === 1 ? 'session' : 'sessions'} · skipped sets shown with strikethrough
+                    ${tableRows.length} ${currentEx.isUnifiedWalk ? (tableRows.length === 1 ? 'day' : 'days') : (tableRows.length === 1 ? 'session' : 'sessions')} · ${currentEx.isUnifiedWalk ? 'includes pre/post-workout walks &amp; daily walks' : 'skipped sets shown with strikethrough'}
                   </div>
                 </div>
-                <a href="#/progress?tab=history" class="card-link" style="font-size:var(--text-xs);">Full workout history ${Icons.arrowRight}</a>
+                <a href="${currentEx.isUnifiedWalk ? '#/progress?tab=walks' : '#/progress?tab=history'}" class="card-link" style="font-size:var(--text-xs);">${currentEx.isUnifiedWalk ? 'Daily walks logbook' : 'Full workout history'} ${Icons.arrowRight}</a>
               </div>
               <div class="table-wrap">
                 <table class="data-table">
                   <thead>
                     <tr>
                       <th>Date</th>
-                      <th>Sets</th>
+                      <th>${currentEx.isUnifiedWalk ? 'Walks' : 'Sets'}</th>
                       ${currentEx.type === 'cardio' ? `
                         <th class="th-right">Time</th>
                         <th class="th-right">Distance</th>
@@ -1068,11 +1201,12 @@ window.Cadence.Views.Exercises = (function () {
                         const skipped = s.done === false;
                         let txt = '';
                         if (currentEx.type === 'cardio') {
-                          txt = [
+                          const detailTxt = [
                             Number(s.durationMin) > 0 ? `${s.durationMin}m` : '',
                             Number(s.distance) > 0 ? `${U.round1(Number(s.distance))} ${dUnit}` : '',
                             s.note || ''
                           ].filter(Boolean).join(' · ') || 'Completed';
+                          txt = s.contextTag ? `${s.contextTag}: ${detailTxt}` : detailTxt;
                         } else if (currentEx.type === 'timed') {
                           txt = `${s.durationSec || 0}s`;
                         } else {
@@ -1268,13 +1402,21 @@ window.Cadence.Views.Exercises = (function () {
               if (rmFromRoutines && splitsIn.length) {
                 for (const sp of splitsIn) {
                   const curTpl = Store.getState().templates[sp] || [];
-                  const nextTpl = curTpl.filter(it => (it.name || '').trim().toLowerCase() !== keyLower);
+                  const nextTpl = curTpl.filter(it => {
+                    const nm = (it.name || '').trim().toLowerCase();
+                    if (currentEx.isUnifiedWalk && isGeneralWalkName(nm)) return false;
+                    return nm !== keyLower;
+                  });
                   if (nextTpl.length !== curTpl.length) {
                     Store.updateTemplate(sp, nextTpl);
                   }
                 }
               }
               Store.hideExercise(currentEx.name);
+              if (currentEx.isUnifiedWalk) {
+                Store.hideExercise('walk');
+                Store.hideExercise('walks');
+              }
               selectedKey = '';
               close();
               UI.toast(`Removed ${currentEx.name} from choices`, 'trash');

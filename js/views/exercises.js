@@ -12,8 +12,25 @@ window.Cadence.Views.Exercises = (function () {
   const Charts = window.Cadence.Charts;
   const UI = window.Cadence.UI;
 
-  let splitFilter = 'all'; // 'all' | 'push' | 'pull' | 'legs' | 'core'
+  let splitFilter = 'all'; // 'all' | 'push' | 'pull' | 'legs' | 'core' | 'cardio'
   let selectedKey = '';
+
+  const CATEGORY_ORDER = ['push', 'pull', 'legs', 'core', 'cardio'];
+  const CATEGORY_LABEL = {
+    push: 'Push',
+    pull: 'Pull',
+    legs: 'Legs',
+    core: 'Core',
+    cardio: 'Cardio'
+  };
+
+  function resolveCategory(type, name, split) {
+    if (type === 'cardio') return 'cardio';
+    if (/^(walk|walking|treadmill walk|incline walk|run|running|jog|jogging|bike|cycling|cardio)\b/i.test((name || '').trim())) {
+      return 'cardio';
+    }
+    return split;
+  }
   let rangeDays = 'all'; // 30 | 90 | 'all'
   let dualMode = 'top'; // 'top' | 'avg' | 'total_reps'
   let showPrimary = true;
@@ -37,11 +54,13 @@ window.Cadence.Views.Exercises = (function () {
         if (!cleanName) continue;
         const key = cleanName.toLowerCase();
         if (!map.has(key)) {
+          const exType = ex.type || 'strength';
           map.set(key, {
             key,
             name: cleanName,
             split: wk.split,
-            type: ex.type || 'strength',
+            category: resolveCategory(exType, cleanName, wk.split),
+            type: exType,
             muscle: ex.muscle || '',
             inRoutine: false,
             templateItem: null,
@@ -49,6 +68,10 @@ window.Cadence.Views.Exercises = (function () {
           });
         }
         const entry = map.get(key);
+        if (ex.type === 'cardio') {
+          entry.type = 'cardio';
+          entry.category = 'cardio';
+        }
         if (!entry.muscle && ex.muscle) entry.muscle = ex.muscle;
         entry.logs.push({
           workoutId: wk.id,
@@ -66,12 +89,14 @@ window.Cadence.Views.Exercises = (function () {
         const cleanName = (item.name || '').trim();
         if (!cleanName) continue;
         const key = cleanName.toLowerCase();
+        const itemType = item.type || 'strength';
         if (!map.has(key)) {
           map.set(key, {
             key,
             name: cleanName,
             split: sp,
-            type: item.type || 'strength',
+            category: resolveCategory(itemType, cleanName, sp),
+            type: itemType,
             muscle: item.muscle || '',
             inRoutine: true,
             templateItem: item,
@@ -81,6 +106,10 @@ window.Cadence.Views.Exercises = (function () {
           const entry = map.get(key);
           entry.inRoutine = true;
           entry.templateItem = item;
+          if (itemType === 'cardio') {
+            entry.type = 'cardio';
+            entry.category = 'cardio';
+          }
           if (!entry.muscle && item.muscle) entry.muscle = item.muscle;
         }
       }
@@ -298,7 +327,7 @@ window.Cadence.Views.Exercises = (function () {
 
     const filteredCatalog = splitFilter === 'all'
       ? fullCatalog
-      : fullCatalog.filter(c => c.split === splitFilter);
+      : fullCatalog.filter(c => c.category === splitFilter);
 
     if (!selectedKey || !filteredCatalog.find(c => c.key === selectedKey)) {
       const bench = filteredCatalog.find(c => c.key === 'barbell bench press' && c.logs.length > 0);
@@ -307,8 +336,9 @@ window.Cadence.Views.Exercises = (function () {
     }
 
     const currentEx = filteredCatalog.find(c => c.key === selectedKey) || null;
-    const meta = currentEx ? U.SPLIT_META[currentEx.split] : null;
-    const secondaryColor = currentEx && currentEx.split === 'core' ? '#c85a32' : '#637348';
+    const isCardioCat = Boolean(currentEx && currentEx.category === 'cardio');
+    const meta = currentEx ? (isCardioCat ? U.SPLIT_META.core : U.SPLIT_META[currentEx.split]) : null;
+    const secondaryColor = currentEx && (currentEx.split === 'core' || isCardioCat) ? '#c85a32' : '#637348';
 
     // Analyze all logs + range-filtered logs
     const allAnalyzed = currentEx ? currentEx.logs.map(l => analyzeLog(l, currentEx.type)) : [];
@@ -784,11 +814,11 @@ window.Cadence.Views.Exercises = (function () {
               <div class="ex-picker-select-wrap">
                 <label class="field-label" for="ex-detail-select" style="margin-bottom:6px;display:block;">Exercise</label>
                 <select id="ex-detail-select" class="select ex-detail-select" aria-label="Choose exercise">
-                  ${filteredCatalog.length === 0 ? `<option value="">No exercises in this split</option>` : U.SPLIT_ORDER.map(sp => {
-                    const group = filteredCatalog.filter(c => c.split === sp);
+                  ${filteredCatalog.length === 0 ? `<option value="">No exercises in this category</option>` : CATEGORY_ORDER.map(cat => {
+                    const group = filteredCatalog.filter(c => c.category === cat);
                     if (!group.length) return '';
                     return `
-                      <optgroup label="${U.escapeHtml(U.SPLIT_META[sp].name)}">
+                      <optgroup label="${U.escapeHtml(CATEGORY_LABEL[cat])}">
                         ${group.map(c => {
                           const cnt = c.logs.filter(l => (l.sets || []).some(s => s.done !== false)).length;
                           const suffix = cnt > 0 ? ` (${cnt} ${cnt === 1 ? 'session' : 'sessions'})` : ' (not logged yet)';
@@ -800,11 +830,11 @@ window.Cadence.Views.Exercises = (function () {
                 </select>
               </div>
               <div class="ex-picker-filters">
-                <span class="field-label" style="margin-bottom:6px;display:block;">Filter by split</span>
-                <div class="segmented" role="group" aria-label="Filter exercises by split">
+                <span class="field-label" style="margin-bottom:6px;display:block;">Filter by category</span>
+                <div class="segmented" role="group" aria-label="Filter exercises by category">
                   <button type="button" class="${splitFilter === 'all' ? 'is-active' : ''}" data-ex-split="all">All</button>
-                  ${U.SPLIT_ORDER.map(sp => `
-                    <button type="button" class="${splitFilter === sp ? 'is-active' : ''}" data-ex-split="${sp}">${U.escapeHtml(sp === 'core' ? 'Core' : U.SPLIT_META[sp].name)}</button>
+                  ${CATEGORY_ORDER.map(cat => `
+                    <button type="button" class="${splitFilter === cat ? 'is-active' : ''}" data-ex-split="${cat}">${U.escapeHtml(CATEGORY_LABEL[cat])}</button>
                   `).join('')}
                 </div>
               </div>
@@ -812,7 +842,9 @@ window.Cadence.Views.Exercises = (function () {
 
             ${currentEx ? `
               <div class="ex-picker-meta">
-                ${UI.splitBadgeHtml(currentEx.split)}
+                ${isCardioCat
+                  ? `<span class="badge split-badge-core"><span class="badge-dot"></span>Cardio</span>`
+                  : UI.splitBadgeHtml(currentEx.split)}
                 ${currentEx.muscle ? `<span class="badge badge-neutral" style="font-weight:500;">${U.escapeHtml(currentEx.muscle)}</span>` : ''}
                 <span class="tabular" style="font-size:var(--text-xs);color:var(--ink-secondary);">
                   ${completedAll.length} ${completedAll.length === 1 ? 'session' : 'sessions'} logged

@@ -515,7 +515,7 @@ window.Cadence.Views.Exercises = (function () {
     const meta = currentEx
       ? (isCardioCat ? U.SPLIT_META.core : (U.SPLIT_META[currentEx.category] || U.SPLIT_META[currentEx.split] || U.SPLIT_META.push))
       : null;
-    const secondaryColor = currentEx && (currentEx.category === 'core' || isCardioCat) ? '#c85a32' : '#637348';
+    const secondaryColor = currentEx && (currentEx.category === 'core' || isCardioCat) ? 'var(--accent)' : 'var(--olive)';
 
     // Analyze all logs + range-filtered logs
     const allAnalyzed = currentEx ? currentEx.logs.map(l => analyzeLog(l, currentEx.type)) : [];
@@ -1263,10 +1263,10 @@ window.Cadence.Views.Exercises = (function () {
               </div>
               <div class="chart-legend" role="group" aria-label="Toggle step chart layers" style="margin-top:8px;">
                 <button type="button" class="legend-toggle ${showStepsTrend ? '' : 'is-off'}" data-steps-layer="trend">
-                  <span class="legend-line" style="background:#637348;"></span>7-day trend
+                  <span class="legend-line" style="background:var(--olive);"></span>7-day trend
                 </button>
                 <button type="button" class="legend-toggle ${showStepsRaw ? '' : 'is-off'}" data-steps-layer="raw">
-                  <span class="legend-dot" style="border:1.5px solid #637348;background:#fffdf9;"></span>Daily steps
+                  <span class="legend-dot" style="border:1.5px solid var(--olive);background:var(--bg-surface);"></span>Daily steps
                 </button>
               </div>
             </div>

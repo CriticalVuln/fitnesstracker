@@ -379,7 +379,7 @@
   padding: 36px 38px 32px;
   border-radius: var(--radius-xl);
   background:
-    radial-gradient(ellipse 60% 80% at 100% 0%, rgba(235, 193, 148, 0.2), transparent 66%),
+    radial-gradient(ellipse 60% 80% at 100% 0%, var(--hero-glow), transparent 66%),
     var(--bg-surface);
   border: 1px solid var(--border-hairline);
   box-shadow: var(--shadow-md);
@@ -518,7 +518,7 @@ input[type="number"] {
 
 /* Goal Journey Track */
 .journey-panel {
-  background: rgba(251, 248, 243, 0.78);
+  background: var(--canvas-glass);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
   padding: 24px 24px 22px;
@@ -871,8 +871,9 @@ input[type="number"] {
   z-index: 15;
   display: none;
   pointer-events: none;
-  background: rgba(43, 33, 24, 0.95);
-  color: #fffaf4;
+  background: var(--toast-bg);
+  color: var(--toast-ink);
+  border: 1px solid var(--border-hairline);
   padding: 10px 13px;
   border-radius: var(--radius-sm);
   font-size: var(--text-xs);
@@ -992,7 +993,7 @@ input[type="number"] {
 
 .data-table td {
   padding: 13px 12px;
-  border-bottom: 1px solid rgba(233, 223, 209, 0.55);
+  border-bottom: 1px solid var(--hairline-soft);
   color: var(--ink-primary);
   vertical-align: middle;
 }
@@ -1002,7 +1003,7 @@ input[type="number"] {
 }
 
 .data-table tbody tr:hover td {
-  background: rgba(244, 237, 226, 0.38);
+  background: var(--row-hover);
 }
 
 .td-right,
@@ -1489,7 +1490,7 @@ input[type="number"] {
 }
 
 .set-row.is-done .set-input {
-  background: rgba(255, 253, 249, 0.78);
+  background: var(--surface-glass);
   border-color: var(--olive-border);
 }
 
@@ -1546,7 +1547,7 @@ input[type="number"] {
 }
 
 .set-row.is-done .set-timer-btn.is-recorded {
-  background: rgba(255, 253, 249, 0.78);
+  background: var(--surface-glass);
   border-color: var(--olive-border);
   color: var(--olive);
 }
@@ -1957,12 +1958,12 @@ input[type="number"] {
 .history-body {
   padding: 0 22px 20px;
   border-top: 1px solid var(--border-hairline);
-  background: rgba(251, 248, 243, 0.55);
+  background: var(--canvas-glass-soft);
 }
 
 .history-ex-item {
   padding: 12px 0;
-  border-bottom: 1px solid rgba(233, 223, 209, 0.6);
+  border-bottom: 1px solid var(--hairline-soft);
   display: flex;
   justify-content: space-between;
   gap: 14px;
@@ -2064,7 +2065,7 @@ input[type="number"] {
   justify-content: space-between;
   gap: 12px;
   padding: 11px 0;
-  border-bottom: 1px solid rgba(233, 223, 209, 0.6);
+  border-bottom: 1px solid var(--hairline-soft);
   flex-wrap: wrap;
 }
 
@@ -2351,7 +2352,7 @@ body.is-modal-open {
   position: fixed;
   inset: 0;
   z-index: 90;
-  background: rgba(43, 33, 24, 0.36);
+  background: var(--backdrop-bg);
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
   display: flex;
@@ -2397,7 +2398,7 @@ body.is-modal-open {
   justify-content: space-between;
   gap: 12px;
   padding: 20px 24px 14px;
-  border-bottom: 1px solid rgba(233, 223, 209, 0.55);
+  border-bottom: 1px solid var(--hairline-soft);
 }
 
 .modal-body {
@@ -2419,7 +2420,7 @@ body.is-modal-open {
 .modal-foot {
   flex-shrink: 0;
   padding: 14px 24px 18px;
-  border-top: 1px solid rgba(233, 223, 209, 0.55);
+  border-top: 1px solid var(--hairline-soft);
   display: flex;
   justify-content: flex-end;
   gap: 10px;
@@ -2449,8 +2450,9 @@ body.is-modal-open {
   padding: 11px 18px;
   max-width: 100%;
   border-radius: var(--radius-pill);
-  background: var(--ink-primary);
-  color: #fffaf4;
+  background: var(--toast-bg);
+  color: var(--toast-ink);
+  border: 1px solid var(--border-hairline);
   font-size: var(--text-sm);
   font-weight: 500;
   box-shadow: var(--shadow-md);
@@ -2857,7 +2859,7 @@ body.is-modal-open {
 .cloud-note-box {
   padding: 12px 14px;
   border-radius: var(--radius-sm);
-  background: rgba(244, 237, 226, 0.72);
+  background: var(--subtle-glass);
   border: 1px solid var(--border-hairline);
   font-size: var(--text-xs);
   color: var(--ink-secondary);

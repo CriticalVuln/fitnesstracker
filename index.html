@@ -3,11 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#fbf8f3" />
+  <meta name="theme-color" content="#fbf8f3" id="meta-theme-color" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Cadence" />
   <title>Today — Cadence</title>
+
+  <!-- Apply saved warm dark/light theme before first paint (zero flash) -->
+  <script>
+    (function () {
+      try {
+        var t = window.localStorage.getItem('cadence_theme_v1');
+        if (t === 'dark') {
+          document.documentElement.setAttribute('data-theme', 'dark');
+          var m = document.getElementById('meta-theme-color');
+          if (m) m.setAttribute('content', '#181310');
+        }
+      } catch (_) {}
+    })();
+  </script>
 
   <!-- Inline warm terracotta favicon -->
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='10' fill='%23c85a32'/%3E%3Cpath d='M8 24a10 10 0 0 1 20 0' fill='none' stroke='%23fffaf4' stroke-width='2.6' stroke-linecap='round'/%3E%3Cpath d='M18 24V13l4 2.8' fill='none' stroke='%23fffaf4' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M7 27.5h22' stroke='%23fffaf4' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E" />
@@ -18,9 +32,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..600;1,9..144,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
   <!-- Modular Stylesheets -->
-  <link rel="stylesheet" href="css/tokens.css?v=20261204f" />
-  <link rel="stylesheet" href="css/layout.css?v=20261204f" />
-  <link rel="stylesheet" href="css/components.css?v=20261204i" />
+  <link rel="stylesheet" href="css/tokens.css?v=20261204k" />
+  <link rel="stylesheet" href="css/layout.css?v=20261204k" />
+  <link rel="stylesheet" href="css/components.css?v=20261204k" />
 </head>
 <body>
   <div class="app-shell">
@@ -55,6 +69,10 @@
             <span class="topbar-account-label" data-account-label>Sign in</span>
             <span class="topbar-sync-dot" data-sync-dot hidden></span>
           </button>
+
+          <button type="button" class="topbar-theme-btn" id="topbar-theme-btn" aria-label="Switch to dark mode" title="Switch to dark mode" aria-pressed="false">
+            <span data-theme-icon></span>
+          </button>
         </div>
       </div>
     </header>
@@ -77,18 +95,18 @@
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
   <!-- Zero-build Scripts (works directly over file:// and http://) -->
-  <script defer src="js/icons.js?v=20261204f"></script>
-  <script defer src="js/utils.js?v=20261204f"></script>
-  <script defer src="js/seed.js?v=20261204f"></script>
-  <script defer src="js/store.js?v=20261204i"></script>
-  <script defer src="js/cloud.js?v=20261204f"></script>
-  <script defer src="js/charts.js?v=20261204f"></script>
-  <script defer src="js/ui.js?v=20261204f"></script>
-  <script defer src="js/views/today.js?v=20261204f"></script>
-  <script defer src="js/views/exercises.js?v=20261204j"></script>
-  <script defer src="js/views/workouts.js?v=20261204i"></script>
-  <script defer src="js/views/progress.js?v=20261204f"></script>
-  <script defer src="js/views/goals.js?v=20261204f"></script>
-  <script defer src="js/app.js?v=20261204f"></script>
+  <script defer src="js/icons.js?v=20261204k"></script>
+  <script defer src="js/utils.js?v=20261204k"></script>
+  <script defer src="js/seed.js?v=20261204k"></script>
+  <script defer src="js/store.js?v=20261204k"></script>
+  <script defer src="js/cloud.js?v=20261204k"></script>
+  <script defer src="js/charts.js?v=20261204k"></script>
+  <script defer src="js/ui.js?v=20261204k"></script>
+  <script defer src="js/views/today.js?v=20261204k"></script>
+  <script defer src="js/views/exercises.js?v=20261204k"></script>
+  <script defer src="js/views/workouts.js?v=20261204k"></script>
+  <script defer src="js/views/progress.js?v=20261204k"></script>
+  <script defer src="js/views/goals.js?v=20261204k"></script>
+  <script defer src="js/app.js?v=20261204k"></script>
 </body>
 </html>

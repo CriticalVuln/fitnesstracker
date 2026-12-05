@@ -90,6 +90,34 @@
   --shadow-md: 0 12px 32px rgba(56, 39, 24, 0.07), 0 2px 6px rgba(56, 39, 24, 0.035);
   --shadow-lg: 0 24px 60px rgba(43, 33, 24, 0.14), 0 6px 18px rgba(43, 33, 24, 0.06);
 
+  /* Translucent Surfaces, Charts & Shell Chrome */
+  --topbar-bg: rgba(251, 248, 243, 0.84);
+  --topbar-border: rgba(233, 223, 209, 0.85);
+  --nav-pill-bg: rgba(244, 237, 226, 0.72);
+  --nav-link-hover: rgba(255, 253, 249, 0.6);
+  --mobile-nav-bg: rgba(255, 253, 249, 0.94);
+  --surface-glass: rgba(255, 253, 249, 0.78);
+  --canvas-glass: rgba(251, 248, 243, 0.78);
+  --canvas-glass-soft: rgba(251, 248, 243, 0.55);
+  --subtle-glass: rgba(244, 237, 226, 0.76);
+  --row-hover: rgba(244, 237, 226, 0.38);
+  --hairline-soft: rgba(233, 223, 209, 0.55);
+  --hero-glow: rgba(235, 193, 148, 0.2);
+  --toast-bg: #2b2118;
+  --toast-ink: #fffaf4;
+  --backdrop-bg: rgba(43, 33, 24, 0.42);
+  --scrollbar-thumb: #d9cbb8;
+  --scrollbar-thumb-hover: #c4b199;
+
+  /* SVG Chart Semantic Colors */
+  --chart-grid: #ebe1d2;
+  --chart-axis: #8c7b6b;
+  --chart-dot-fill: #fffdf9;
+  --chart-donut-track: #f4ede2;
+  --chart-bar-empty: #e6dccd;
+  --chart-raw-weight: #d9a17a;
+  --chart-raw-steps: #9aa87f;
+
   /* Layout */
   --container-max: 1060px;
   --container-narrow: 920px;
@@ -100,6 +128,113 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-fast: 150ms;
   --dur-med: 260ms;
+}
+
+/* ==========================================================================
+   Warm Candlelit Espresso Dark Mode
+   Roasted cocoa, dark walnut, warm oat parchment, glowing terracotta & olive.
+   ========================================================================== */
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-canvas: #181310;
+  --bg-surface: #221b17;
+  --bg-subtle: #2b231d;
+  --bg-muted: #352b24;
+  --bg-hover: #2e251f;
+
+  /* Borders */
+  --border-hairline: #342a23;
+  --border-soft: #43362d;
+  --border-strong: #5e4d40;
+
+  /* Typography Ink */
+  --ink-primary: #f3eae0;
+  --ink-secondary: #c7b7a7;
+  --ink-muted: #9e8d7d;
+  --ink-faint: #78685a;
+  --ink-on-accent: #fffaf4;
+
+  /* Primary & Semantic Earthy Accents */
+  --accent: #e0754b;
+  --accent-hover: #ec865d;
+  --accent-active: #f19670;
+  --accent-soft: rgba(224, 117, 75, 0.16);
+  --accent-ring: rgba(224, 117, 75, 0.3);
+
+  --olive: #95ac6f;
+  --olive-soft: rgba(149, 172, 111, 0.16);
+  --olive-border: rgba(149, 172, 111, 0.35);
+
+  --honey: #dfa247;
+  --honey-soft: rgba(223, 162, 71, 0.16);
+  --honey-border: rgba(223, 162, 71, 0.35);
+
+  --fig: #d07e8b;
+  --fig-soft: rgba(208, 126, 139, 0.16);
+  --fig-border: rgba(208, 126, 139, 0.35);
+
+  --clay: #cb8b64;
+  --clay-soft: rgba(203, 139, 100, 0.16);
+
+  /* 4-Day Workout Split Colors */
+  --split-push: #e0754b;
+  --split-push-bg: rgba(224, 117, 75, 0.16);
+  --split-push-border: rgba(224, 117, 75, 0.36);
+
+  --split-pull: #d07e8b;
+  --split-pull-bg: rgba(208, 126, 139, 0.16);
+  --split-pull-border: rgba(208, 126, 139, 0.36);
+
+  --split-legs: #dfa247;
+  --split-legs-bg: rgba(223, 162, 71, 0.16);
+  --split-legs-border: rgba(223, 162, 71, 0.36);
+
+  --split-core: #95ac6f;
+  --split-core-bg: rgba(149, 172, 111, 0.16);
+  --split-core-border: rgba(149, 172, 111, 0.36);
+
+  /* Warm Dark Shadows */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.22);
+  --shadow-md: 0 14px 34px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.26);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.56), 0 6px 18px rgba(0, 0, 0, 0.34);
+
+  /* Translucent Surfaces, Charts & Shell Chrome */
+  --topbar-bg: rgba(24, 19, 16, 0.86);
+  --topbar-border: rgba(58, 46, 38, 0.88);
+  --nav-pill-bg: rgba(43, 35, 29, 0.86);
+  --nav-link-hover: rgba(56, 45, 37, 0.78);
+  --mobile-nav-bg: rgba(34, 27, 23, 0.94);
+  --surface-glass: rgba(34, 27, 23, 0.84);
+  --canvas-glass: rgba(24, 19, 16, 0.74);
+  --canvas-glass-soft: rgba(24, 19, 16, 0.56);
+  --subtle-glass: rgba(43, 35, 29, 0.78);
+  --row-hover: rgba(53, 43, 36, 0.52);
+  --hairline-soft: rgba(67, 54, 45, 0.65);
+  --hero-glow: rgba(224, 117, 75, 0.14);
+  --toast-bg: #392d24;
+  --toast-ink: #f7efe6;
+  --backdrop-bg: rgba(10, 7, 5, 0.66);
+  --scrollbar-thumb: #4b3d33;
+  --scrollbar-thumb-hover: #635144;
+
+  /* SVG Chart Semantic Colors */
+  --chart-grid: #342a23;
+  --chart-axis: #a39282;
+  --chart-dot-fill: #221b17;
+  --chart-donut-track: #2e251f;
+  --chart-bar-empty: #3c3128;
+  --chart-raw-weight: #c88762;
+  --chart-raw-steps: #829662;
+}
+
+:root[data-theme="dark"] body {
+  background-image:
+    radial-gradient(ellipse 85% 42% at 50% -10%, rgba(224, 130, 75, 0.12), transparent 72%),
+    radial-gradient(ellipse 50% 35% at 92% 8%, rgba(223, 162, 71, 0.06), transparent 65%);
 }
 
 /* Base Reset */
@@ -235,13 +370,13 @@ svg {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #d9cbb8;
+  background: var(--scrollbar-thumb);
   border-radius: 999px;
   border: 2px solid var(--bg-canvas);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #c4b199;
+  background: var(--scrollbar-thumb-hover);
 }
 
 @media (prefers-reduced-motion: reduce) {

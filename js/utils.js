@@ -16,36 +16,36 @@ window.Cadence.Utils = (function () {
       name: 'Push',
       short: 'P',
       subtitle: 'Chest, shoulders & triceps',
-      color: '#c85a32',
-      bg: '#f9eae3',
-      border: '#ecc8b8'
+      color: 'var(--split-push)',
+      bg: 'var(--split-push-bg)',
+      border: 'var(--split-push-border)'
     },
     pull: {
       id: 'pull',
       name: 'Pull',
       short: 'Pl',
       subtitle: 'Back, rear delts & biceps',
-      color: '#8b4752',
-      bg: '#f6eaec',
-      border: '#e2c5ca'
+      color: 'var(--split-pull)',
+      bg: 'var(--split-pull-bg)',
+      border: 'var(--split-pull-border)'
     },
     legs: {
       id: 'legs',
       name: 'Legs',
       short: 'L',
       subtitle: 'Quads, hamstrings, glutes & calves',
-      color: '#b87a1e',
-      bg: '#faf0df',
-      border: '#e8d2ab'
+      color: 'var(--split-legs)',
+      bg: 'var(--split-legs-bg)',
+      border: 'var(--split-legs-border)'
     },
     core: {
       id: 'core',
       name: 'Core / Cardio',
       short: 'C',
       subtitle: 'Abs, stability & conditioning',
-      color: '#637348',
-      bg: '#edf1e6',
-      border: '#ced9ba'
+      color: 'var(--split-core)',
+      bg: 'var(--split-core-bg)',
+      border: 'var(--split-core-border)'
     }
   };
 

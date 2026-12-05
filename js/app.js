@@ -168,6 +168,35 @@ window.Cadence.App = (function () {
     syncTimerUI();
   }
 
+  const THEME_KEY = 'cadence_theme_v1';
+
+  function getTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  }
+
+  function applyTheme(nextTheme, persist = true) {
+    const isDark = nextTheme === 'dark';
+    if (isDark) {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+    const metaTheme = document.getElementById('meta-theme-color');
+    if (metaTheme) metaTheme.setAttribute('content', isDark ? '#181310' : '#fbf8f3');
+    if (persist) {
+      try { window.localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light'); } catch (_) {}
+    }
+    const btn = document.getElementById('topbar-theme-btn');
+    if (btn) {
+      const iconEl = btn.querySelector('[data-theme-icon]');
+      if (iconEl) iconEl.innerHTML = isDark ? Icons.sun : Icons.moon;
+      const lbl = isDark ? 'Switch to light mode' : 'Switch to dark mode';
+      btn.setAttribute('aria-label', lbl);
+      btn.setAttribute('title', lbl);
+      btn.setAttribute('aria-pressed', String(isDark));
+    }
+  }
+
   function formatSyncClock(ms) {
     if (!ms) return '';
     const d = new Date(ms);
@@ -472,6 +501,15 @@ window.Cadence.App = (function () {
     const topAccountBtn = document.getElementById('topbar-account-btn');
     if (topAccountBtn) {
       topAccountBtn.addEventListener('click', openAccountModal);
+    }
+
+    const topThemeBtn = document.getElementById('topbar-theme-btn');
+    applyTheme(getTheme(), false);
+    if (topThemeBtn) {
+      topThemeBtn.addEventListener('click', () => {
+        const next = getTheme() === 'dark' ? 'light' : 'dark';
+        applyTheme(next, true);
+      });
     }
 
     if (Cloud) {

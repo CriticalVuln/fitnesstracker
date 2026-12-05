@@ -196,9 +196,9 @@ window.Cadence.Charts = (function () {
       const gy = yOfVal(goal.targetWeight);
       goalLineSvg = `
         <line x1="${pad.left}" x2="${pad.left + plotW}" y1="${gy.toFixed(1)}" y2="${gy.toFixed(1)}"
-          stroke="#637348" stroke-width="1.25" stroke-dasharray="3 4" opacity="0.65" />
+          stroke="var(--olive)" stroke-width="1.25" stroke-dasharray="3 4" opacity="0.65" />
         <text x="${pad.left + plotW - 4}" y="${(gy - 5).toFixed(1)}" text-anchor="end"
-          fill="#637348" font-size="10.5" font-weight="600">Goal ${U.fmtWeight(goal.targetWeight)} ${U.escapeHtml(unit)}</text>
+          fill="var(--olive)" font-size="10.5" font-weight="600">Goal ${U.fmtWeight(goal.targetWeight)} ${U.escapeHtml(unit)}</text>
       `;
     }
 
@@ -209,7 +209,7 @@ window.Cadence.Charts = (function () {
       const yBot = Math.min(pad.top + plotH, yOfVal(goal.targetWeight - band));
       maintainBandSvg = `
         <rect x="${pad.left}" y="${yTop.toFixed(1)}" width="${plotW}" height="${Math.max(2, yBot - yTop).toFixed(1)}"
-          fill="#637348" opacity="0.11" rx="2" />
+          fill="var(--olive)" opacity="0.11" rx="2" />
       `;
     }
 
@@ -220,8 +220,8 @@ window.Cadence.Charts = (function () {
         <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Body weight trend chart">
           <defs>
             <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#c85a32" stop-opacity="${compact ? '0.16' : '0.18'}" />
-              <stop offset="100%" stop-color="#c85a32" stop-opacity="0.0" />
+              <stop offset="0%" stop-color="var(--accent)" stop-opacity="${compact ? '0.16' : '0.18'}" />
+              <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.0" />
             </linearGradient>
           </defs>
 
@@ -229,9 +229,9 @@ window.Cadence.Charts = (function () {
             const y = yOfVal(t);
             return `
               <line x1="${pad.left}" x2="${pad.left + plotW}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"
-                stroke="#ebe1d2" stroke-width="1" />
+                stroke="var(--chart-grid)" stroke-width="1" />
               <text x="${pad.left - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end"
-                fill="#8c7b6b" font-size="11" style="font-variant-numeric:tabular-nums;">${Number.isInteger(t) ? t : t.toFixed(1)}</text>
+                fill="var(--chart-axis)" font-size="11" style="font-variant-numeric:tabular-nums;">${Number.isInteger(t) ? t : t.toFixed(1)}</text>
             `;
           }).join('')}
 
@@ -239,41 +239,41 @@ window.Cadence.Charts = (function () {
           ${goalLineSvg}
 
           ${showPace && pacePath ? `
-            <path d="${pacePath}" fill="none" stroke="#8c7b6b" stroke-width="1.6" stroke-dasharray="5 5" opacity="0.72" />
+            <path d="${pacePath}" fill="none" stroke="var(--chart-axis)" stroke-width="1.6" stroke-dasharray="5 5" opacity="0.72" />
           ` : ''}
 
           ${areaPath ? `<path d="${areaPath}" fill="url(#${gradId})" />` : ''}
 
           ${showRaw && showTrend && rawLinePath ? `
-            <path d="${rawLinePath}" fill="none" stroke="#d9a17a" stroke-width="1.2" opacity="0.48" />
+            <path d="${rawLinePath}" fill="none" stroke="var(--chart-raw-weight)" stroke-width="1.2" opacity="0.48" />
           ` : ''}
 
           ${showTrend && linePath ? `
-            <path d="${linePath}" fill="none" stroke="#c85a32" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="${linePath}" fill="none" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
           ` : (!showTrend && showRaw && linePath ? `
-            <path d="${linePath}" fill="none" stroke="#c85a32" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="${linePath}" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
           ` : '')}
 
           ${showRaw ? rawPts.map(p => `
             <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${visible.length > 45 ? 2.8 : 3.8}"
-              fill="#fffdf9" stroke="#c85a32" stroke-width="1.9" opacity="${showTrend ? '0.88' : '1'}" />
+              fill="var(--chart-dot-fill)" stroke="var(--accent)" stroke-width="1.9" opacity="${showTrend ? '0.88' : '1'}" />
           `).join('') : ''}
 
           ${lastPt ? `
             <circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="5.5"
-              fill="#c85a32" stroke="#fffdf9" stroke-width="2.2" />
+              fill="var(--accent)" stroke="var(--chart-dot-fill)" stroke-width="2.2" />
           ` : ''}
 
           ${xTicks.map((tk, i) => `
             <text x="${tk.x.toFixed(1)}" y="${H - 8}"
               text-anchor="${i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'}"
-              fill="#8c7b6b" font-size="10.8">${U.escapeHtml(tk.label)}</text>
+              fill="var(--chart-axis)" font-size="10.8">${U.escapeHtml(tk.label)}</text>
           `).join('')}
 
           <!-- Hover indicators -->
           <line class="ch-crosshair" x1="0" x2="0" y1="${pad.top}" y2="${pad.top + plotH}"
-            stroke="#c85a32" stroke-width="1.2" stroke-dasharray="3 3" opacity="0" />
-          <circle class="ch-hover-dot" cx="0" cy="0" r="6" fill="#c85a32" stroke="#fffdf9" stroke-width="2.5" opacity="0" />
+            stroke="var(--accent)" stroke-width="1.2" stroke-dasharray="3 3" opacity="0" />
+          <circle class="ch-hover-dot" cx="0" cy="0" r="6" fill="var(--accent)" stroke="var(--chart-dot-fill)" stroke-width="2.5" opacity="0" />
 
           <!-- Transparent pointer overlay -->
           <rect class="ch-overlay" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" fill="transparent" style="cursor:crosshair;" />
@@ -423,8 +423,8 @@ window.Cadence.Charts = (function () {
     };
 
     const gradId = `sgrad_${Math.random().toString(36).slice(2, 7)}`;
-    const strokeMain = '#637348';
-    const strokeSoft = '#9aa87f';
+    const strokeMain = 'var(--olive)';
+    const strokeSoft = 'var(--chart-raw-steps)';
 
     const xTickCount = 6;
     const xTicks = [];
@@ -463,9 +463,9 @@ window.Cadence.Charts = (function () {
             const y = yOfVal(t);
             return `
               <line x1="${pad.left}" x2="${pad.left + plotW}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"
-                stroke="#ebe1d2" stroke-width="1" />
+                stroke="var(--chart-grid)" stroke-width="1" />
               <text x="${pad.left - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end"
-                fill="#8c7b6b" font-size="11" style="font-variant-numeric:tabular-nums;">${fmtTick(t)}</text>
+                fill="var(--chart-axis)" font-size="11" style="font-variant-numeric:tabular-nums;">${fmtTick(t)}</text>
             `;
           }).join('')}
 
@@ -483,23 +483,23 @@ window.Cadence.Charts = (function () {
 
           ${showRaw ? rawPts.map(p => `
             <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${visible.length > 45 ? 2.8 : 3.8}"
-              fill="#fffdf9" stroke="${strokeMain}" stroke-width="1.9" opacity="${showTrend ? '0.88' : '1'}" />
+              fill="var(--chart-dot-fill)" stroke="${strokeMain}" stroke-width="1.9" opacity="${showTrend ? '0.88' : '1'}" />
           `).join('') : ''}
 
           ${lastPt ? `
             <circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="5.5"
-              fill="${strokeMain}" stroke="#fffdf9" stroke-width="2.2" />
+              fill="${strokeMain}" stroke="var(--chart-dot-fill)" stroke-width="2.2" />
           ` : ''}
 
           ${xTicks.map((tk, i) => `
             <text x="${tk.x.toFixed(1)}" y="${H - 8}"
               text-anchor="${i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'}"
-              fill="#8c7b6b" font-size="10.8">${U.escapeHtml(tk.label)}</text>
+              fill="var(--chart-axis)" font-size="10.8">${U.escapeHtml(tk.label)}</text>
           `).join('')}
 
           <line class="ch-crosshair" x1="0" x2="0" y1="${pad.top}" y2="${pad.top + plotH}"
             stroke="${strokeMain}" stroke-width="1.2" stroke-dasharray="3 3" opacity="0" />
-          <circle class="ch-hover-dot" cx="0" cy="0" r="6" fill="${strokeMain}" stroke="#fffdf9" stroke-width="2.5" opacity="0" />
+          <circle class="ch-hover-dot" cx="0" cy="0" r="6" fill="${strokeMain}" stroke="var(--chart-dot-fill)" stroke-width="2.5" opacity="0" />
 
           <rect class="ch-overlay" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" fill="transparent" style="cursor:crosshair;" />
         </svg>
@@ -577,7 +577,7 @@ window.Cadence.Charts = (function () {
 
   /* ---- 2. Exercise Progression Line Chart ---- */
   function renderExerciseChart(container, points, {
-    color = '#c85a32',
+    color = 'var(--accent)',
     unitLabel = 'lbs',
     metricLabel = 'Est. 1RM',
     fixedMin = null,
@@ -641,8 +641,8 @@ window.Cadence.Charts = (function () {
             const baseLbl = t >= 1000 ? `${(t / 1000).toFixed(1)}k` : (Number.isInteger(t) ? t : t.toFixed(1));
             const lbl = unitLabel === '%' ? `${baseLbl}%` : baseLbl;
             return `
-              <line x1="${pad.left}" x2="${pad.left + plotW}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#ebe1d2" stroke-width="1" />
-              <text x="${pad.left - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#8c7b6b" font-size="10.8" style="font-variant-numeric:tabular-nums;">${lbl}</text>
+              <line x1="${pad.left}" x2="${pad.left + plotW}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1" />
+              <text x="${pad.left - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="var(--chart-axis)" font-size="10.8" style="font-variant-numeric:tabular-nums;">${lbl}</text>
             `;
           }).join('')}
 
@@ -655,16 +655,16 @@ window.Cadence.Charts = (function () {
           ${pts.length >= 2 ? `<path d="${linePath}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" />` : ''}
 
           ${pts.map(p => `
-            <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.5" fill="#fffdf9" stroke="${color}" stroke-width="2.2" />
+            <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.5" fill="var(--chart-dot-fill)" stroke="${color}" stroke-width="2.2" />
           `).join('')}
 
           ${pts.map((p, i) => {
             if (i !== 0 && i !== pts.length - 1 && (i % labelStep !== 0 || (pts[pts.length - 1].x - p.x) < 64)) return '';
-            return `<text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'}" fill="#8c7b6b" font-size="10.5">${U.escapeHtml(U.formatDateShort(p.data.date))}</text>`;
+            return `<text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'}" fill="var(--chart-axis)" font-size="10.5">${U.escapeHtml(U.formatDateShort(p.data.date))}</text>`;
           }).join('')}
 
           <line class="ch-crosshair" x1="0" x2="0" y1="${pad.top}" y2="${pad.top + plotH}" stroke="${color}" stroke-width="1.2" stroke-dasharray="3 3" opacity="0" />
-          <circle class="ch-hover-dot" cx="0" cy="0" r="6.2" fill="${color}" stroke="#fffdf9" stroke-width="2.4" opacity="0" />
+          <circle class="ch-hover-dot" cx="0" cy="0" r="6.2" fill="${color}" stroke="var(--chart-dot-fill)" stroke-width="2.4" opacity="0" />
           <rect class="ch-overlay" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" fill="transparent" style="cursor:crosshair;" />
         </svg>
         <div class="chart-tooltip" role="tooltip"></div>
@@ -721,8 +721,8 @@ window.Cadence.Charts = (function () {
 
   /* ---- 2b. Dual-Series Trend Chart (e.g. Weight & Reps Over Time) ---- */
   function renderDualTrendChart(container, points, {
-    primaryColor = '#c85a32',
-    secondaryColor = '#637348',
+    primaryColor = 'var(--accent)',
+    secondaryColor = 'var(--olive)',
     primaryLabel = 'Weight',
     primaryUnit = 'lbs',
     secondaryLabel = 'Reps',
@@ -824,12 +824,12 @@ window.Cadence.Charts = (function () {
 
           ${gridTicks.map(t => {
             const y = yOfGrid(t);
-            return `<line x1="${pad.left}" x2="${pad.left + plotW}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#ebe1d2" stroke-width="1" />`;
+            return `<line x1="${pad.left}" x2="${pad.left + plotW}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1" />`;
           }).join('')}
 
           ${drawPrimary ? pAxis.ticks.map(t => {
             const y = yOfP(t);
-            return `<text x="${pad.left - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#8c7b6b" font-size="10.8" style="font-variant-numeric:tabular-nums;">${fmtTick(t)}</text>`;
+            return `<text x="${pad.left - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="var(--chart-axis)" font-size="10.8" style="font-variant-numeric:tabular-nums;">${fmtTick(t)}</text>`;
           }).join('') : ''}
 
           ${drawSecondary ? sAxis.ticks.map(t => {
@@ -850,22 +850,22 @@ window.Cadence.Charts = (function () {
           ${drawSecondary ? sPts.map(p => `
             <rect x="${(p.x - 3.3).toFixed(1)}" y="${(p.y - 3.3).toFixed(1)}" width="6.6" height="6.6" rx="1.5"
               transform="rotate(45 ${p.x.toFixed(1)} ${p.y.toFixed(1)})"
-              fill="#fffdf9" stroke="${secondaryColor}" stroke-width="1.8" />
+              fill="var(--chart-dot-fill)" stroke="${secondaryColor}" stroke-width="1.8" />
           `).join('') : ''}
 
           ${drawPrimary ? pPts.map(p => `
             <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${points.length > 28 ? 3.2 : 4.4}"
-              fill="#fffdf9" stroke="${primaryColor}" stroke-width="2.2" />
+              fill="var(--chart-dot-fill)" stroke="${primaryColor}" stroke-width="2.2" />
           `).join('') : ''}
 
           ${pPts.map((p, i) => {
             if (i !== 0 && i !== pPts.length - 1 && (i % labelStep !== 0 || (pPts[pPts.length - 1].x - p.x) < 64)) return '';
-            return `<text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === pPts.length - 1 ? 'end' : 'middle'}" fill="#8c7b6b" font-size="10.5">${U.escapeHtml(U.formatDateShort(p.data.date))}</text>`;
+            return `<text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === pPts.length - 1 ? 'end' : 'middle'}" fill="var(--chart-axis)" font-size="10.5">${U.escapeHtml(U.formatDateShort(p.data.date))}</text>`;
           }).join('')}
 
-          <line class="ch-crosshair" x1="0" x2="0" y1="${pad.top}" y2="${pad.top + plotH}" stroke="#8c7b6b" stroke-width="1.2" stroke-dasharray="3 3" opacity="0" />
-          <circle class="ch-hover-s" cx="0" cy="0" r="5" fill="${secondaryColor}" stroke="#fffdf9" stroke-width="2" opacity="0" />
-          <circle class="ch-hover-p" cx="0" cy="0" r="6.2" fill="${primaryColor}" stroke="#fffdf9" stroke-width="2.4" opacity="0" />
+          <line class="ch-crosshair" x1="0" x2="0" y1="${pad.top}" y2="${pad.top + plotH}" stroke="var(--chart-axis)" stroke-width="1.2" stroke-dasharray="3 3" opacity="0" />
+          <circle class="ch-hover-s" cx="0" cy="0" r="5" fill="${secondaryColor}" stroke="var(--chart-dot-fill)" stroke-width="2" opacity="0" />
+          <circle class="ch-hover-p" cx="0" cy="0" r="6.2" fill="${primaryColor}" stroke="var(--chart-dot-fill)" stroke-width="2.4" opacity="0" />
           <rect class="ch-overlay" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" fill="transparent" style="cursor:crosshair;" />
         </svg>
         <div class="chart-tooltip" role="tooltip"></div>
@@ -971,8 +971,8 @@ window.Cadence.Charts = (function () {
           ${ticks.map(t => {
             const y = pad.top + ((hi - t) / hi) * plotH;
             return `
-              <line x1="${pad.left}" x2="${pad.left + plotW}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#ebe1d2" stroke-width="1" />
-              <text x="${pad.left - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#8c7b6b" font-size="10.2" style="font-variant-numeric:tabular-nums;">${t}</text>
+              <line x1="${pad.left}" x2="${pad.left + plotW}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1" />
+              <text x="${pad.left - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="var(--chart-axis)" font-size="10.2" style="font-variant-numeric:tabular-nums;">${t}</text>
             `;
           }).join('')}
 
@@ -996,9 +996,9 @@ window.Cadence.Charts = (function () {
             });
             return `
               <g>
-                ${wk.total === 0 ? `<rect x="${bx.toFixed(1)}" y="${(pad.top + plotH - 3).toFixed(1)}" width="${barW.toFixed(1)}" height="3" fill="#e6dccd" rx="1.5" />` : segs.join('')}
-                ${wk.total > 0 ? `<text x="${cx.toFixed(1)}" y="${(currentY - 5).toFixed(1)}" text-anchor="middle" fill="#635345" font-size="9.8" font-weight="600">${wk.total}</text>` : ''}
-                <text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#8c7b6b" font-size="10">${U.escapeHtml(wk.label)}</text>
+                ${wk.total === 0 ? `<rect x="${bx.toFixed(1)}" y="${(pad.top + plotH - 3).toFixed(1)}" width="${barW.toFixed(1)}" height="3" fill="var(--chart-bar-empty)" rx="1.5" />` : segs.join('')}
+                ${wk.total > 0 ? `<text x="${cx.toFixed(1)}" y="${(currentY - 5).toFixed(1)}" text-anchor="middle" fill="var(--ink-secondary)" font-size="9.8" font-weight="600">${wk.total}</text>` : ''}
+                <text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="var(--chart-axis)" font-size="10">${U.escapeHtml(wk.label)}</text>
               </g>
             `;
           }).join('')}
@@ -1034,15 +1034,15 @@ window.Cadence.Charts = (function () {
           offset += frac * circ;
           return el;
         }).join('')
-      : `<circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="#ebe1d2" stroke-width="${stroke}" />`;
+      : `<circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--chart-grid)" stroke-width="${stroke}" />`;
 
     container.innerHTML = `
       <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="flex-shrink:0;" role="img" aria-label="Workout split distribution">
-        <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="#f4ede2" stroke-width="${stroke}" />
+        <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--chart-donut-track)" stroke-width="${stroke}" />
         ${arcs}
-        <text x="${size / 2}" y="${size / 2 - 2}" text-anchor="middle" fill="#2b2118"
+        <text x="${size / 2}" y="${size / 2 - 2}" text-anchor="middle" fill="var(--ink-primary)"
           font-family="var(--font-display)" font-size="30" font-weight="450">${total}</text>
-        <text x="${size / 2}" y="${size / 2 + 16}" text-anchor="middle" fill="#8c7b6b"
+        <text x="${size / 2}" y="${size / 2 + 16}" text-anchor="middle" fill="var(--chart-axis)"
           font-size="10.5" font-weight="600" letter-spacing="0.06em">${total === 1 ? 'SESSION' : 'SESSIONS'}</text>
       </svg>
     `;

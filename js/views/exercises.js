@@ -23,6 +23,7 @@ window.Cadence.Views.Exercises = (function () {
   let stepsRangeDays = 30; // 14 | 30 | 90 | 'all'
   let showStepsTrend = true;
   let showStepsRaw = true;
+  let cleanExercisesWidgetsDrag = null;
 
   function buildCatalog(workouts, templates) {
     const map = new Map();
@@ -768,6 +769,8 @@ window.Cadence.Views.Exercises = (function () {
           </div>
         </header>
 
+        <div class="stack-md" id="exercises-widgets-stack">
+        <div class="stack-md" data-widget-id="exercise-detail">
         ${fullCatalog.length === 0 ? `
           <section class="card empty-state" style="padding:48px 24px;">
             <div class="empty-state-icon">${Icons.barChart}</div>
@@ -1023,9 +1026,10 @@ window.Cadence.Views.Exercises = (function () {
             </section>
           `}
         `}
+        </div>
 
         <!-- Daily Steps Over Time Line Chart (mirrors Weight Trend Chart) -->
-        <section class="card" id="steps-chart-section" aria-label="Daily steps over time">
+        <section class="card" id="steps-chart-section" data-widget-id="steps-chart" aria-label="Daily steps over time">
           <div class="card-header">
             <div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -1079,8 +1083,21 @@ window.Cadence.Views.Exercises = (function () {
             </div>
           ` : ''}
         </section>
+        </div>
       </div>
     `;
+
+    // Apply & bind hold-to-drag widget order on Exercises
+    const exStack = mount.querySelector('#exercises-widgets-stack');
+    UI.applyWidgetOrder(exStack, 'exercises', ['exercise-detail', 'steps-chart']);
+    if (cleanExercisesWidgetsDrag) { cleanExercisesWidgetsDrag(); cleanExercisesWidgetsDrag = null; }
+    cleanExercisesWidgetsDrag = UI.enableHoldReorder(exStack, {
+      itemSelector: '[data-widget-id]',
+      onReorder(_from, _to, orderedIds) {
+        UI.saveWidgetOrder('exercises', orderedIds);
+        UI.toast('Saved Exercises layout');
+      }
+    });
 
     // Render Daily Steps SVG chart
     Charts.renderStepsChart(mount.querySelector('#ex-steps-chart-mount'), {

@@ -23,6 +23,9 @@ window.Cadence.Views.Workouts = (function () {
   let templateSplit = 'push';
   let draft = null;
   let logOpts = { inline: false, onDraftChange: null, onSaved: null, onDiscarded: null };
+  let cleanDraftDrag = null;
+  let cleanRoutineDrag = null;
+  let cleanWorkoutsWidgetsDrag = null;
 
   function hasDraftWork(d = draft) {
     const cur = d || Store.getDraft();
@@ -876,7 +879,7 @@ window.Cadence.Views.Workouts = (function () {
         </div>
 
         <!-- Exercises List -->
-        <div class="stack-sm" id="draft-exercises">
+        <div class="stack-sm" id="draft-exercises" data-drag-nested>
           ${draft.exercises.length === 0 ? `
             <div class="card empty-state">
               <div class="empty-state-icon">${Icons.dumbbell}</div>
@@ -891,13 +894,16 @@ window.Cadence.Views.Workouts = (function () {
             return `
               <article class="exercise-card" data-ex-idx="${exIdx}">
                 <div class="exercise-card-head">
-                  <div>
-                    <h3 class="exercise-name">
-                      ${U.escapeHtml(ex.name)}
-                      ${ex.muscle ? `<span class="badge badge-neutral" style="font-weight:500;font-size:0.68rem;">${U.escapeHtml(ex.muscle)}</span>` : ''}
-                      <span class="badge badge-honey pr-pill" style="${isPr ? '' : 'display:none;'}font-size:0.68rem;">${Icons.star} New PR</span>
-                    </h3>
-                    <div class="exercise-last tabular">${U.escapeHtml(formatLastSummary(last, ex.type, unit))}</div>
+                  <div style="display:flex;align-items:flex-start;gap:8px;min-width:0;flex:1;">
+                    <span class="drag-grip" data-drag-handle title="Hold &amp; drag to reorder" aria-hidden="true">${Icons.grip}</span>
+                    <div style="min-width:0;">
+                      <h3 class="exercise-name">
+                        ${U.escapeHtml(ex.name)}
+                        ${ex.muscle ? `<span class="badge badge-neutral" style="font-weight:500;font-size:0.68rem;">${U.escapeHtml(ex.muscle)}</span>` : ''}
+                        <span class="badge badge-honey pr-pill" style="${isPr ? '' : 'display:none;'}font-size:0.68rem;">${Icons.star} New PR</span>
+                      </h3>
+                      <div class="exercise-last tabular">${U.escapeHtml(formatLastSummary(last, ex.type, unit))}</div>
+                    </div>
                   </div>
                   <div class="exercise-card-actions">
                     <button type="button" class="btn-icon" data-move-ex-up="${exIdx}" ${exIdx === 0 ? 'disabled' : ''} aria-label="Move ${U.escapeHtml(ex.name)} up" title="Move up">↑</button>
@@ -1360,6 +1366,29 @@ window.Cadence.Views.Workouts = (function () {
       });
     });
 
+    // Hold-to-drag reorder exercises inside the active workout
+    if (cleanDraftDrag) { cleanDraftDrag(); cleanDraftDrag = null; }
+    const draftExListEl = container.querySelector('#draft-exercises');
+    if (draftExListEl && draft.exercises.length >= 2) {
+      cleanDraftDrag = UI.enableHoldReorder(draftExListEl, {
+        itemSelector: '.exercise-card',
+        onReorder(fromIdx, toIdx) {
+          if (fromIdx < 0 || toIdx < 0 || fromIdx >= draft.exercises.length || toIdx >= draft.exercises.length) return;
+          const [moved] = draft.exercises.splice(fromIdx, 1);
+          draft.exercises.splice(toIdx, 0, moved);
+          if (draft.activeSetTimer && draft.activeSetTimer.startedAt) {
+            const cur = draft.activeSetTimer.exIdx;
+            if (cur === fromIdx) draft.activeSetTimer.exIdx = toIdx;
+            else if (fromIdx < cur && cur <= toIdx) draft.activeSetTimer.exIdx = cur - 1;
+            else if (toIdx <= cur && cur < fromIdx) draft.activeSetTimer.exIdx = cur + 1;
+          }
+          Store.saveDraft(draft);
+          renderLogTab(mount, Store.getState(), app);
+          UI.toast(`Moved ${moved.name}`);
+        }
+      });
+    }
+
     // Delete exercise (smart option to also remove from default routine)
     container.querySelectorAll('[data-remove-ex]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -1673,55 +1702,60 @@ window.Cadence.Views.Workouts = (function () {
     const schedule = state.schedule || Seed.getDefaultSchedule();
     const todayDow = U.weekdayKeyOf(U.todayKey());
 
-    const container = mount.querySelector('#workouts-tab-body');
-    container.innerHTML = `
-      <div class="stack-md">
-        <!-- Compact Weekly Schedule Card (controls what Today prompts you to start) -->
-        <section class="card card-compact" aria-label="Weekly workout schedule">
-          <div class="card-header" style="margin-bottom:${schedule.mode === 'weekly' ? '14px' : '8px'};">
-            <div>
-              <h2 class="card-title" style="font-size:1.08rem;">Weekly schedule</h2>
-              <div style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:2px;">
-                ${schedule.mode === 'weekly'
-                  ? 'Assign which workout Today prompts you to start on each day of the week.'
-                  : 'Auto-advances Push → Pull → Legs → Core / Cardio after each completed workout.'}
-              </div>
-            </div>
-            <div class="segmented" role="group" aria-label="Schedule mode">
-              <button type="button" class="${schedule.mode === 'weekly' ? 'is-active' : ''}" data-sched-mode="weekly">By weekday</button>
-              <button type="button" class="${schedule.mode === 'rotation' ? 'is-active' : ''}" data-sched-mode="rotation">Auto rotation</button>
+    const scheduleSlot = mount.querySelector('#workouts-schedule-slot');
+    const routinesSlot = mount.querySelector('#workouts-routines-slot');
+    if (!scheduleSlot || !routinesSlot) return;
+
+    scheduleSlot.innerHTML = `
+      <!-- Compact Weekly Schedule Card (controls what Today prompts you to start) -->
+      <section class="card card-compact" aria-label="Weekly workout schedule">
+        <div class="card-header" style="margin-bottom:${schedule.mode === 'weekly' ? '14px' : '8px'};">
+          <div>
+            <h2 class="card-title" style="font-size:1.08rem;">Weekly schedule</h2>
+            <div style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:2px;">
+              ${schedule.mode === 'weekly'
+                ? 'Assign which workout Today prompts you to start on each day of the week.'
+                : 'Auto-advances Push → Pull → Legs → Core / Cardio after each completed workout.'}
             </div>
           </div>
+          <div class="segmented" role="group" aria-label="Schedule mode">
+            <button type="button" class="${schedule.mode === 'weekly' ? 'is-active' : ''}" data-sched-mode="weekly">By weekday</button>
+            <button type="button" class="${schedule.mode === 'rotation' ? 'is-active' : ''}" data-sched-mode="rotation">Auto rotation</button>
+          </div>
+        </div>
 
-          ${schedule.mode === 'weekly' ? `
-            <div class="schedule-grid">
-              ${U.WEEKDAY_KEYS.map(dk => {
-                const assigned = (schedule.days && schedule.days[dk]) || 'rest';
-                const isToday = dk === todayDow;
-                return `
-                  <div class="schedule-day ${isToday ? 'is-today' : ''}">
-                    <label class="schedule-day-label" for="sched-${dk}">
-                      <span>${U.WEEKDAY_SHORT[dk]}</span>
-                      ${isToday ? '<span style="font-size:0.58rem;letter-spacing:0.03em;">•</span>' : ''}
-                    </label>
-                    <select id="sched-${dk}" class="schedule-select is-${assigned}" data-sched-day="${dk}" aria-label="${U.WEEKDAY_LONG[dk]} workout">
-                      <option value="push" ${assigned === 'push' ? 'selected' : ''}>Push</option>
-                      <option value="pull" ${assigned === 'pull' ? 'selected' : ''}>Pull</option>
-                      <option value="legs" ${assigned === 'legs' ? 'selected' : ''}>Legs</option>
-                      <option value="core" ${assigned === 'core' ? 'selected' : ''}>Core / Cardio</option>
-                      <option value="rest" ${assigned === 'rest' ? 'selected' : ''}>Rest</option>
-                    </select>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          ` : `
-            <div style="font-size:var(--text-xs);color:var(--ink-secondary);padding:6px 2px;">
-              Next scheduled in rotation: <strong>${U.escapeHtml(U.SPLIT_META[U.getNextSplit(state.workouts)].name)} Day</strong> — start it from <a href="#/today" style="color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px;">Today</a>.
-            </div>
-          `}
-        </section>
+        ${schedule.mode === 'weekly' ? `
+          <div class="schedule-grid">
+            ${U.WEEKDAY_KEYS.map(dk => {
+              const assigned = (schedule.days && schedule.days[dk]) || 'rest';
+              const isToday = dk === todayDow;
+              return `
+                <div class="schedule-day ${isToday ? 'is-today' : ''}">
+                  <label class="schedule-day-label" for="sched-${dk}">
+                    <span>${U.WEEKDAY_SHORT[dk]}</span>
+                    ${isToday ? '<span style="font-size:0.58rem;letter-spacing:0.03em;">•</span>' : ''}
+                  </label>
+                  <select id="sched-${dk}" class="schedule-select is-${assigned}" data-sched-day="${dk}" aria-label="${U.WEEKDAY_LONG[dk]} workout">
+                    <option value="push" ${assigned === 'push' ? 'selected' : ''}>Push</option>
+                    <option value="pull" ${assigned === 'pull' ? 'selected' : ''}>Pull</option>
+                    <option value="legs" ${assigned === 'legs' ? 'selected' : ''}>Legs</option>
+                    <option value="core" ${assigned === 'core' ? 'selected' : ''}>Core / Cardio</option>
+                    <option value="rest" ${assigned === 'rest' ? 'selected' : ''}>Rest</option>
+                  </select>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `
+          <div style="font-size:var(--text-xs);color:var(--ink-secondary);padding:6px 2px;">
+            Next scheduled in rotation: <strong>${U.escapeHtml(U.SPLIT_META[U.getNextSplit(state.workouts)].name)} Day</strong> — start it from <a href="#/today" style="color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px;">Today</a>.
+          </div>
+        `}
+      </section>
+    `;
 
+    routinesSlot.innerHTML = `
+      <div class="stack-md">
         <!-- Exact Same Ordered 4-Day Split Cards: 1. Push → 2. Pull → 3. Legs → 4. Core / Cardio -->
         ${renderSplitCardsHtml(templateSplit, state, { showUpNext: false, dataAttr: 'data-tsplit' })}
 
@@ -1730,7 +1764,7 @@ window.Cadence.Views.Workouts = (function () {
             <div>
               <h2 class="card-title">Day ${dayNum} · ${U.escapeHtml(meta.name)} routine</h2>
               <div id="routine-meta-count" style="font-size:var(--text-xs);color:var(--ink-muted);margin-top:3px;" class="tabular">
-                ${list.length} ${list.length === 1 ? 'exercise' : 'exercises'} · ${totalSets} target ${totalSets === 1 ? 'set' : 'sets'} · Changes save automatically for your next session.
+                ${list.length} ${list.length === 1 ? 'exercise' : 'exercises'} · ${totalSets} target ${totalSets === 1 ? 'set' : 'sets'} · Hold &amp; drag any exercise to reorder.
               </div>
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -1745,16 +1779,19 @@ window.Cadence.Views.Workouts = (function () {
               <div style="font-size:var(--text-xs);">Click Add exercise above to build out Day ${dayNum}.</div>
             </div>
           ` : `
-            <div class="stack-xs">
+            <div class="stack-xs" id="routine-exercise-list" data-drag-nested>
               ${list.map((ex, i) => {
                 const t = ex.type || 'strength';
                 return `
                   <div class="routine-row" data-tpl-row="${i}">
-                    <div class="routine-row-info">
-                      <div style="font-weight:650;font-size:var(--text-sm);color:var(--ink-primary);">${U.escapeHtml(ex.name)}</div>
-                      <div style="font-size:0.72rem;color:var(--ink-muted);margin-top:2px;">
-                        ${U.escapeHtml(ex.muscle || meta.name)} · ${t === 'cardio' ? 'Cardio' : t === 'timed' ? 'Timed hold' : 'Weight & reps'}
-                        ${Array.isArray(ex.defaultSetList) && ex.defaultSetList.length > 1 ? ' · <span style="color:var(--accent);">Custom per-set</span>' : ''}
+                    <div class="routine-row-lead">
+                      <span class="drag-grip" data-drag-handle title="Hold &amp; drag to reorder" aria-hidden="true">${Icons.grip}</span>
+                      <div class="routine-row-info">
+                        <div style="font-weight:650;font-size:var(--text-sm);color:var(--ink-primary);">${U.escapeHtml(ex.name)}</div>
+                        <div style="font-size:0.72rem;color:var(--ink-muted);margin-top:2px;">
+                          ${U.escapeHtml(ex.muscle || meta.name)} · ${t === 'cardio' ? 'Cardio' : t === 'timed' ? 'Timed hold' : 'Weight & reps'}
+                          ${Array.isArray(ex.defaultSetList) && ex.defaultSetList.length > 1 ? ' · <span style="color:var(--accent);">Custom per-set</span>' : ''}
+                        </div>
                       </div>
                     </div>
 
@@ -1818,7 +1855,7 @@ window.Cadence.Views.Workouts = (function () {
     `;
 
     // Weekly schedule controls
-    container.querySelectorAll('[data-sched-mode]').forEach(btn => {
+    scheduleSlot.querySelectorAll('[data-sched-mode]').forEach(btn => {
       btn.addEventListener('click', () => {
         const mode = btn.getAttribute('data-sched-mode');
         Store.updateSchedule({ mode });
@@ -1826,7 +1863,7 @@ window.Cadence.Views.Workouts = (function () {
       });
     });
 
-    container.querySelectorAll('[data-sched-day]').forEach(sel => {
+    scheduleSlot.querySelectorAll('[data-sched-day]').forEach(sel => {
       sel.addEventListener('change', () => {
         const dk = sel.getAttribute('data-sched-day');
         const val = sel.value;
@@ -1834,6 +1871,26 @@ window.Cadence.Views.Workouts = (function () {
         UI.toast(`${U.WEEKDAY_LONG[dk]} set to ${val === 'rest' ? 'Rest' : U.SPLIT_META[val].name}`);
       });
     });
+
+    const container = routinesSlot;
+
+    // Hold-to-drag reorder exercises inside the routine
+    if (cleanRoutineDrag) { cleanRoutineDrag(); cleanRoutineDrag = null; }
+    const routineListEl = container.querySelector('#routine-exercise-list');
+    if (routineListEl && list.length >= 2) {
+      cleanRoutineDrag = UI.enableHoldReorder(routineListEl, {
+        itemSelector: '.routine-row',
+        onReorder(fromIdx, toIdx) {
+          const cur = [...(Store.getState().templates[templateSplit] || [])];
+          if (fromIdx < 0 || toIdx < 0 || fromIdx >= cur.length || toIdx >= cur.length) return;
+          const [moved] = cur.splice(fromIdx, 1);
+          cur.splice(toIdx, 0, moved);
+          Store.updateTemplate(templateSplit, cur);
+          refreshDraftIfUnstartedFor(templateSplit);
+          UI.toast(`Moved ${moved.name}`);
+        }
+      });
+    }
 
     // Switch split card (Push / Pull / Legs / Core / Cardio)
     container.querySelectorAll('[data-tsplit]').forEach(btn => {
@@ -2865,13 +2922,28 @@ window.Cadence.Views.Workouts = (function () {
           </div>
         </header>
 
-        <div id="workouts-steps-slot"></div>
-        <div id="workouts-tab-body"></div>
+        <div class="stack-md" id="workouts-widgets-stack">
+          <div data-widget-id="steps" id="workouts-steps-slot"></div>
+          <div data-widget-id="schedule" id="workouts-schedule-slot"></div>
+          <div data-widget-id="routines" id="workouts-routines-slot"></div>
+        </div>
       </div>
     `;
 
+    const widgetsStack = mount.querySelector('#workouts-widgets-stack');
+    UI.applyWidgetOrder(widgetsStack, 'workouts', ['steps', 'schedule', 'routines']);
+
     renderDailyStepsCard(mount, state);
     renderRoutinesTab(mount, state, app);
+
+    if (cleanWorkoutsWidgetsDrag) { cleanWorkoutsWidgetsDrag(); cleanWorkoutsWidgetsDrag = null; }
+    cleanWorkoutsWidgetsDrag = UI.enableHoldReorder(widgetsStack, {
+      itemSelector: '[data-widget-id]',
+      onReorder(_from, _to, orderedIds) {
+        UI.saveWidgetOrder('workouts', orderedIds);
+        UI.toast('Saved widget layout');
+      }
+    });
 
     if (params && params.section === 'steps') {
       history.replaceState(null, '', '#/workouts');

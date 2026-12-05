@@ -544,8 +544,9 @@ window.Cadence.Views.Goals = (function () {
               <input type="checkbox" id="p-bmi" ${settings.showBmi ? 'checked' : ''} style="accent-color:var(--accent);width:16px;height:16px;" />
               Show estimated BMI on Weight page
             </label>
-            <div style="margin-top:6px;">
+            <div style="margin-top:6px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
               <button type="submit" class="btn btn-secondary">Save preferences</button>
+              ${UI.hasCustomWidgetOrder() ? `<button type="button" class="btn btn-ghost btn-sm" id="btn-reset-widget-order">${Icons.refresh} Reset widget order</button>` : ''}
             </div>
           </form>
         </section>
@@ -640,6 +641,15 @@ window.Cadence.Views.Goals = (function () {
       Store.updateSettings({ name, height, showBmi });
       UI.toast('Preferences saved');
     });
+
+    const resetLayoutBtn = mount.querySelector('#btn-reset-widget-order');
+    if (resetLayoutBtn) {
+      resetLayoutBtn.addEventListener('click', () => {
+        UI.resetWidgetOrders();
+        UI.toast('Widget order restored to defaults');
+        render(mount, app);
+      });
+    }
 
     // Cloud sync actions
     const googleSignInBtn = mount.querySelector('#btn-cloud-google-signin');

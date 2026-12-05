@@ -21,6 +21,7 @@ window.Cadence.Views.Today = (function () {
   let showWeightTrend = true;
   let showWeightPace = true;
   let showWeightRaw = true;
+  let cleanTodayWidgetsDrag = null;
 
   function openWeighInEditorModal(existingEntry = null, onDone = null) {
     const state = Store.getState();
@@ -482,8 +483,11 @@ window.Cadence.Views.Today = (function () {
           </div>
         </header>
 
+        <!-- Reorderable Today Dashboard Widgets (hold & drag to customize order) -->
+        <div class="stack-md" id="today-widgets-stack">
+
         <!-- #1 Priority: Hero Body Weight & Daily Goal Card -->
-        <section class="hero-card" aria-label="Body weight and daily goal progress">
+        <section class="hero-card" data-widget-id="hero" aria-label="Body weight and daily goal progress">
           <div class="hero-grid">
             <div>
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -570,7 +574,7 @@ window.Cadence.Views.Today = (function () {
             ? U.computeBMI(summary.currentWeight, Number(settings.height), unit)
             : null;
           return `
-            <section class="card" aria-label="Body weight trend">
+            <section class="card" data-widget-id="weight-chart" aria-label="Body weight trend">
               <div class="card-header">
                 <div>
                   <h2 class="card-title">Weight trend</h2>
@@ -610,9 +614,8 @@ window.Cadence.Views.Today = (function () {
           `;
         })()}
 
-        <!-- #2 Priority: Inline Workout Tracker Card + Quiet Walks/Runs Strip -->
-        <div class="stack-sm">
-        <section id="today-workout-card" class="card card-compact today-workout-card ${isCardExpanded ? 'is-expanded' : ''}" aria-label="Today's workout" ${isCardExpanded && splitMeta ? `style="--today-split-color:${splitMeta.color};"` : ''}>
+        <!-- #2 Priority: Inline Workout Tracker Card -->
+        <section id="today-workout-card" data-widget-id="workout" class="card card-compact today-workout-card ${isCardExpanded ? 'is-expanded' : ''}" aria-label="Today's workout" ${isCardExpanded && splitMeta ? `style="--today-split-color:${splitMeta.color};"` : ''}>
           ${isCardExpanded ? `
             <div class="today-wk-head">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:10px 12px;flex-wrap:wrap;">
@@ -668,7 +671,7 @@ window.Cadence.Views.Today = (function () {
               </div>
             </div>
 
-            <div id="today-workout-body"></div>
+            <div id="today-workout-body" data-drag-nested></div>
           ` : `
             <div class="upnext-card">
               <div class="upnext-left">
@@ -750,7 +753,7 @@ window.Cadence.Views.Today = (function () {
         </section>
 
         <!-- Slim, Quiet Daily Walks & Runs Strip -->
-        <section class="movement-strip" aria-label="Daily walks and runs">
+        <section class="movement-strip" data-widget-id="movement" aria-label="Daily walks and runs">
           <div class="movement-strip-left">
             <span class="movement-strip-icon">${Icons.walk}</span>
             <div style="min-width:0;">
@@ -771,10 +774,9 @@ window.Cadence.Views.Today = (function () {
             <button type="button" class="btn btn-secondary btn-sm" id="btn-quick-walk">${Icons.plus} Log walk / run</button>
           </div>
         </section>
-        </div>
 
         <!-- Minimal Week Rhythm Strip -->
-        <section class="card card-compact" aria-label="Weekly consistency">
+        <section class="card card-compact" data-widget-id="rhythm" aria-label="Weekly consistency">
           <div class="card-header" style="margin-bottom:14px;">
             <span class="card-kicker">This week's rhythm</span>
             <span style="font-size:var(--text-xs);color:var(--ink-secondary);" class="tabular">
@@ -823,8 +825,21 @@ window.Cadence.Views.Today = (function () {
             <a href="#/progress" class="card-link" style="font-size:0.74rem;">View insights ${Icons.arrowRight}</a>
           </div>
         </section>
+        </div>
       </div>
     `;
+
+    // Apply & bind hold-to-drag widget order on Today
+    const todayStack = mount.querySelector('#today-widgets-stack');
+    UI.applyWidgetOrder(todayStack, 'today', ['hero', 'weight-chart', 'workout', 'movement', 'rhythm']);
+    if (cleanTodayWidgetsDrag) { cleanTodayWidgetsDrag(); cleanTodayWidgetsDrag = null; }
+    cleanTodayWidgetsDrag = UI.enableHoldReorder(todayStack, {
+      itemSelector: '[data-widget-id]',
+      onReorder(_from, _to, orderedIds) {
+        UI.saveWidgetOrder('today', orderedIds);
+        UI.toast('Saved Today layout');
+      }
+    });
 
     // Render interactive weight SVG chart for chosen interval
     Charts.renderWeightChart(mount.querySelector('#today-weight-chart'), {

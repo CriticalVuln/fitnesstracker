@@ -8,6 +8,7 @@ window.Cadence.Store = (function () {
   const STORAGE_KEY = 'cadence_fitness_state_v1';
   const DRAFT_KEY = 'cadence_workout_draft_v1';
   const SNAPSHOTS_KEY = 'cadence_snapshots_v1';
+  const HIDDEN_EXERCISES_KEY = 'cadence_hidden_exercises_v1';
   const MAX_SNAPSHOTS = 10;
   const U = window.Cadence.Utils;
   const Seed = window.Cadence.Seed;
@@ -153,12 +154,16 @@ window.Cadence.Store = (function () {
         : Math.max(0, Math.round(Number(session.durationMin) || 0)),
       note: (session.note || '').trim(),
       createdAt: session.createdAt || Date.now(),
-      exercises: (session.exercises || []).map(ex => ({
-        name: ex.name.trim(),
-        muscle: ex.muscle || '',
-        type: ex.type || 'strength',
-        sets: (ex.sets || []).map(s => ({ ...s }))
-      }))
+      exercises: (session.exercises || []).map(ex => {
+        const clean = {
+          name: ex.name.trim(),
+          muscle: ex.muscle || '',
+          type: ex.type || 'strength',
+          sets: (ex.sets || []).map(s => ({ ...s }))
+        };
+        if (ex.category) clean.category = ex.category;
+        return clean;
+      })
     };
     const idx = state.workouts.findIndex(w => w.id === record.id);
     if (idx >= 0) {
@@ -270,6 +275,46 @@ window.Cadence.Store = (function () {
     }
     state.templates = defaults;
     commit();
+  }
+
+  /* ---- Hidden / Deleted Exercise Choices (Exercises Dropdown & Default Library) ---- */
+  function getHiddenExercises() {
+    const raw = safeRead(HIDDEN_EXERCISES_KEY);
+    return Array.isArray(raw) ? raw.filter(x => typeof x === 'string' && x.trim()) : [];
+  }
+
+  function isExerciseHidden(name) {
+    const key = String(name || '').trim().toLowerCase();
+    if (!key) return false;
+    return getHiddenExercises().includes(key);
+  }
+
+  function hideExercise(name) {
+    const key = String(name || '').trim().toLowerCase();
+    if (!key) return false;
+    const cur = getHiddenExercises();
+    if (!cur.includes(key)) {
+      cur.push(key);
+      safeWrite(HIDDEN_EXERCISES_KEY, cur);
+      for (const fn of listeners) fn(state, { source: 'remote', silent: false });
+    }
+    return true;
+  }
+
+  function unhideExercise(name) {
+    const key = String(name || '').trim().toLowerCase();
+    if (!key) return false;
+    const cur = getHiddenExercises();
+    if (!cur.includes(key)) return false;
+    const next = cur.filter(k => k !== key);
+    safeWrite(HIDDEN_EXERCISES_KEY, next);
+    for (const fn of listeners) fn(state, { source: 'remote', silent: false });
+    return true;
+  }
+
+  function resetHiddenExercises() {
+    safeWrite(HIDDEN_EXERCISES_KEY, []);
+    for (const fn of listeners) fn(state, { source: 'remote', silent: false });
   }
 
   /* ---- Draft Workout Persistence ---- */
@@ -579,6 +624,11 @@ window.Cadence.Store = (function () {
     resetTemplates,
     getDraft,
     saveDraft,
+    getHiddenExercises,
+    isExerciseHidden,
+    hideExercise,
+    unhideExercise,
+    resetHiddenExercises,
     updateGoal,
     updateSettings,
     updateSchedule,

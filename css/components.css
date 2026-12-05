@@ -3047,3 +3047,23 @@ body.is-reordering-active * {
   font-size: 0.72rem;
   color: var(--ink-faint);
 }
+
+.exercise-library-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.exercise-library-row .exercise-library-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.exercise-library-del {
+  flex-shrink: 0;
+  opacity: 0.65;
+}
+
+.exercise-library-del:hover {
+  opacity: 1;
+}

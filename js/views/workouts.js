@@ -27,6 +27,30 @@ window.Cadence.Views.Workouts = (function () {
   let cleanRoutineDrag = null;
   let cleanWorkoutsWidgetsDrag = null;
 
+  const CATEGORY_OPTIONS = [
+    { id: 'push', label: 'Push' },
+    { id: 'pull', label: 'Pull' },
+    { id: 'legs', label: 'Legs' },
+    { id: 'core', label: 'Core' },
+    { id: 'cardio', label: 'Cardio' }
+  ];
+  const CATEGORY_LABEL_MAP = {
+    push: 'Push',
+    pull: 'Pull',
+    legs: 'Legs',
+    core: 'Core',
+    cardio: 'Cardio'
+  };
+
+  function guessExerciseCategory(ex, fallbackSplit = 'push') {
+    if (ex && ex.category && CATEGORY_LABEL_MAP[ex.category]) return ex.category;
+    const m = String((ex && ex.muscle) || '').trim().toLowerCase();
+    if (CATEGORY_LABEL_MAP[m]) return m;
+    if (ex && ex.type === 'cardio') return 'cardio';
+    if (/cardio/i.test(m)) return 'cardio';
+    return CATEGORY_LABEL_MAP[fallbackSplit] ? fallbackSplit : 'push';
+  }
+
   function hasDraftWork(d = draft) {
     const cur = d || Store.getDraft();
     return Boolean(
@@ -93,6 +117,7 @@ window.Cadence.Views.Workouts = (function () {
       defaultSets: Math.max(1, sets.length),
       updatedAt: Date.now()
     };
+    if (ex.category) base.category = ex.category;
     if (ex.type === 'cardio') {
       base.defaultMin = first.durationMin !== undefined && first.durationMin !== null && first.durationMin !== '' && Number(first.durationMin) > 0 ? Number(first.durationMin) : '';
       base.defaultDist = first.distance ?? '';
@@ -146,12 +171,14 @@ window.Cadence.Views.Workouts = (function () {
       } else {
         sets = makeSetsFromTemplateItem(item);
       }
-      return {
+      const built = {
         name: item.name,
         muscle: item.muscle || '',
         type: item.type || 'strength',
         sets
       };
+      if (item.category) built.category = item.category;
+      return built;
     });
 
     return {
@@ -494,8 +521,12 @@ window.Cadence.Views.Workouts = (function () {
               </div>
               <div class="grid-2">
                 <div class="field">
-                  <label class="field-label" for="ce-muscle">Target area</label>
-                  <input type="text" id="ce-muscle" class="input" maxlength="40" placeholder="e.g. Chest, Back, Quads, Core" />
+                  <label class="field-label" for="ce-category">Target workout</label>
+                  <select id="ce-category" class="select">
+                    ${CATEGORY_OPTIONS.map(opt => `
+                      <option value="${opt.id}" ${opt.id === split ? 'selected' : ''}>${U.escapeHtml(opt.label)}</option>
+                    `).join('')}
+                  </select>
                 </div>
                 <div class="field">
                   <label class="field-label" for="ce-type">Tracking type</label>
@@ -566,6 +597,7 @@ window.Cadence.Views.Workouts = (function () {
       onMount(card, close) {
         const listEl = card.querySelector('#lib-list');
         const searchEl = card.querySelector('#lib-search');
+        const catSel = card.querySelector('#ce-category');
         const typeSel = card.querySelector('#ce-type');
         const fStr = card.querySelector('#ce-strength-fields');
         const fTim = card.querySelector('#ce-timed-fields');
@@ -581,41 +613,58 @@ window.Cadence.Views.Workouts = (function () {
           fStr.hidden = t !== 'strength';
           fTim.hidden = t !== 'timed';
           fCar.hidden = t !== 'cardio';
+          if (t === 'cardio' && catSel) {
+            catSel.value = 'cardio';
+          }
         }
         typeSel.addEventListener('change', syncTypeFields);
 
         function renderList(q = '') {
           const query = q.trim().toLowerCase();
+          const hiddenSet = new Set(Store.getHiddenExercises());
           const pool = query
             ? U.SPLIT_ORDER.flatMap(sp => (Seed.EXERCISE_LIBRARY[sp] || []).map(it => ({ ...it, fromSplit: sp })))
             : (Seed.EXERCISE_LIBRARY[libSplit] || []).map(it => ({ ...it, fromSplit: libSplit }));
 
           const items = pool.filter(it =>
-            !query || it.name.toLowerCase().includes(query) || it.muscle.toLowerCase().includes(query)
+            !hiddenSet.has(it.name.trim().toLowerCase()) &&
+            (!query || it.name.toLowerCase().includes(query) || it.muscle.toLowerCase().includes(query))
           );
 
+          const restoreRowHtml = hiddenSet.size > 0
+            ? `<div style="display:flex;justify-content:flex-end;padding:6px 4px 2px;">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-restore-lib-defaults" style="font-size:0.7rem;padding:3px 8px;">${Icons.refresh} Restore removed defaults (${hiddenSet.size})</button>
+              </div>`
+            : '';
+
           if (!items.length) {
-            listEl.innerHTML = `<div style="padding:12px;font-size:var(--text-xs);color:var(--ink-muted);text-align:center;">No matches — create it in the custom form below.</div>`;
-            return;
-          }
-          listEl.innerHTML = items.map((it, idx) => `
-            <button type="button" class="exercise-library-item" data-pick-idx="${idx}">
-              <div>
-                <div style="font-weight:600;color:var(--ink-primary);">${U.escapeHtml(it.name)}</div>
-                <div style="font-size:0.72rem;color:var(--ink-muted);">${U.escapeHtml(it.muscle)}${query ? ` · ${U.escapeHtml(U.SPLIT_META[it.fromSplit].name)}` : ''}</div>
+            listEl.innerHTML = `<div style="padding:12px;font-size:var(--text-xs);color:var(--ink-muted);text-align:center;">No matches — create it in the custom form below.</div>${restoreRowHtml}`;
+          } else {
+            listEl.innerHTML = items.map((it, idx) => `
+              <div class="exercise-library-row">
+                <button type="button" class="exercise-library-item" data-pick-idx="${idx}">
+                  <div>
+                    <div style="font-weight:600;color:var(--ink-primary);">${U.escapeHtml(it.name)}</div>
+                    <div style="font-size:0.72rem;color:var(--ink-muted);">${U.escapeHtml(it.muscle)}${query ? ` · ${U.escapeHtml(U.SPLIT_META[it.fromSplit].name)}` : ''}</div>
+                  </div>
+                  <span class="badge badge-neutral" style="font-size:0.66rem;">${it.type === 'cardio' ? 'Cardio' : it.type === 'timed' ? 'Timed' : 'Weight/Reps'}</span>
+                </button>
+                <button type="button" class="btn-icon is-danger exercise-library-del" data-hide-lib="${U.escapeHtml(it.name)}" title="Delete from default choices" aria-label="Delete ${U.escapeHtml(it.name)} from default choices">${Icons.trash}</button>
               </div>
-              <span class="badge badge-neutral" style="font-size:0.66rem;">${it.type === 'cardio' ? 'Cardio' : it.type === 'timed' ? 'Timed' : 'Weight/Reps'}</span>
-            </button>
-          `).join('');
+            `).join('') + restoreRowHtml;
+          }
 
           listEl.querySelectorAll('[data-pick-idx]').forEach(btn => {
             btn.addEventListener('click', () => {
               const chosen = items[Number(btn.getAttribute('data-pick-idx'))];
               const saveTpl = shouldSaveTpl();
+              const resolvedCat = chosen.type === 'cardio' ? 'cardio' : chosen.fromSplit;
+              Store.unhideExercise(chosen.name);
               close();
               onAdd({
                 name: chosen.name,
                 muscle: chosen.muscle,
+                category: resolvedCat,
                 type: chosen.type,
                 defaultSets: chosen.type === 'cardio' ? 1 : 3,
                 defaultWeight: 0,
@@ -629,6 +678,25 @@ window.Cadence.Views.Workouts = (function () {
               });
             });
           });
+
+          listEl.querySelectorAll('[data-hide-lib]').forEach(btn => {
+            btn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              const exName = btn.getAttribute('data-hide-lib');
+              Store.hideExercise(exName);
+              UI.toast(`Removed ${exName} from default choices`, 'trash');
+              renderList(searchEl.value);
+            });
+          });
+
+          const restoreBtn = listEl.querySelector('#btn-restore-lib-defaults');
+          if (restoreBtn) {
+            restoreBtn.addEventListener('click', () => {
+              Store.resetHiddenExercises();
+              UI.toast('Restored removed default exercises', 'refresh');
+              renderList(searchEl.value);
+            });
+          }
         }
 
         card.querySelectorAll('[data-lib-split]').forEach(btn => {
@@ -646,9 +714,11 @@ window.Cadence.Views.Workouts = (function () {
         card.querySelector('#custom-ex-form').addEventListener('submit', (e) => {
           e.preventDefault();
           const name = card.querySelector('#ce-name').value.trim();
-          const muscle = card.querySelector('#ce-muscle').value.trim() || U.SPLIT_META[split].name;
+          const category = (catSel && catSel.value) || split;
+          const muscle = CATEGORY_LABEL_MAP[category] || U.SPLIT_META[split].name;
           const type = typeSel.value;
           if (!name) return;
+          Store.unhideExercise(name);
           const rawMin = card.querySelector('#ce-min').value.trim();
           const parsedMin = rawMin === '' ? '' : Math.max(0, Number(rawMin) || 0);
           const rawDist = card.querySelector('#ce-dist').value.trim();
@@ -656,6 +726,7 @@ window.Cadence.Views.Workouts = (function () {
           const payload = {
             name,
             muscle,
+            category,
             type,
             defaultSets: type === 'cardio' ? 1 : (type === 'timed' ? Math.max(1, Number(card.querySelector('#ce-tsets').value) || 3) : Math.max(1, Number(card.querySelector('#ce-sets').value) || 3)),
             defaultWeight: Math.max(0, Number(card.querySelector('#ce-weight').value) || 0),
@@ -675,8 +746,9 @@ window.Cadence.Views.Workouts = (function () {
     });
   }
 
-  /* ---- Edit Exercise Metadata Modal (rename, muscle, tracking type) ---- */
+  /* ---- Edit Exercise Metadata Modal (rename, target workout category, tracking type) ---- */
   function openEditExerciseModal(ex, { split, showTemplateSync = false, onSave }) {
+    const initialCat = guessExerciseCategory(ex, split);
     UI.openModal({
       title: 'Edit exercise',
       maxWidth: 440,
@@ -687,8 +759,12 @@ window.Cadence.Views.Workouts = (function () {
             <input type="text" id="ee-name" class="input" maxlength="60" value="${U.escapeHtml(ex.name)}" required />
           </div>
           <div class="field">
-            <label class="field-label" for="ee-muscle">Target area</label>
-            <input type="text" id="ee-muscle" class="input" maxlength="40" value="${U.escapeHtml(ex.muscle || '')}" placeholder="e.g. Chest, Lats, Quads, Core" />
+            <label class="field-label" for="ee-category">Target workout</label>
+            <select id="ee-category" class="select">
+              ${CATEGORY_OPTIONS.map(opt => `
+                <option value="${opt.id}" ${opt.id === initialCat ? 'selected' : ''}>${U.escapeHtml(opt.label)}</option>
+              `).join('')}
+            </select>
           </div>
           <div class="field">
             <label class="field-label" for="ee-type">Tracking type</label>
@@ -713,17 +789,24 @@ window.Cadence.Views.Workouts = (function () {
       `,
       onMount(card, close) {
         const nameInp = card.querySelector('#ee-name');
+        const catSel = card.querySelector('#ee-category');
+        const typeSel = card.querySelector('#ee-type');
+        typeSel.addEventListener('change', () => {
+          if (typeSel.value === 'cardio') catSel.value = 'cardio';
+        });
         nameInp.focus();
         nameInp.select();
         card.querySelector('#edit-ex-form').addEventListener('submit', (e) => {
           e.preventDefault();
           const name = nameInp.value.trim();
-          const muscle = card.querySelector('#ee-muscle').value.trim();
-          const type = card.querySelector('#ee-type').value;
+          const category = catSel.value || split;
+          const muscle = CATEGORY_LABEL_MAP[category] || U.SPLIT_META[split].name;
+          const type = typeSel.value;
           const syncCb = card.querySelector('#ee-sync-tpl');
           if (!name) return;
+          Store.unhideExercise(name);
           close();
-          onSave({ name, muscle, type, syncTemplate: syncCb ? syncCb.checked : false });
+          onSave({ name, muscle, category, type, syncTemplate: syncCb ? syncCb.checked : false });
         });
       }
     });
@@ -1344,10 +1427,11 @@ window.Cadence.Views.Workouts = (function () {
         openEditExerciseModal(ex, {
           split: draft.split,
           showTemplateSync: !isEditingPast && tplIdx >= 0,
-          onSave({ name, muscle, type, syncTemplate }) {
+          onSave({ name, muscle, category, type, syncTemplate }) {
             const typeChanged = type !== (ex.type || 'strength');
             ex.name = name;
             ex.muscle = muscle;
+            ex.category = category;
             ex.type = type;
             if (typeChanged) {
               ex.sets = convertSetsForType(ex.sets, type);
@@ -1519,7 +1603,7 @@ window.Cadence.Views.Workouts = (function () {
           } else {
             sets = makeSetsFromTemplateItem(chosen);
           }
-          const newEx = { name: chosen.name, muscle: chosen.muscle, type: chosen.type, sets };
+          const newEx = { name: chosen.name, muscle: chosen.muscle, category: chosen.category || draft.split, type: chosen.type, sets };
           if (chosen.addAtTop) draft.exercises.unshift(newEx);
           else draft.exercises.push(newEx);
           Store.saveDraft(draft);
@@ -1964,13 +2048,14 @@ window.Cadence.Views.Workouts = (function () {
         openEditExerciseModal(ex, {
           split: templateSplit,
           showTemplateSync: false,
-          onSave({ name, muscle, type }) {
+          onSave({ name, muscle, category, type }) {
             const prevType = ex.type || 'strength';
             const typeChanged = type !== prevType;
             const updated = {
               ...ex,
               name,
               muscle,
+              category,
               type,
               defaultSets: type === 'cardio' ? 1 : (ex.defaultSets || 3),
               defaultWeight: ex.defaultWeight ?? 0,
@@ -2017,6 +2102,7 @@ window.Cadence.Views.Workouts = (function () {
           const newItem = {
             name: chosen.name,
             muscle: chosen.muscle,
+            category: chosen.category || templateSplit,
             type: chosen.type,
             defaultSets: chosen.defaultSets,
             defaultWeight: chosen.defaultWeight,

@@ -24,12 +24,17 @@ window.Cadence.Views.Exercises = (function () {
     cardio: 'Cardio'
   };
 
-  function resolveCategory(type, name, split) {
-    if (type === 'cardio') return 'cardio';
+  function resolveCategory(item, name, fallbackSplit) {
+    const rawCat = String((item && item.category) || '').trim().toLowerCase();
+    if (CATEGORY_ORDER.includes(rawCat)) return rawCat;
+    const rawMuscle = String((item && item.muscle) || '').trim().toLowerCase();
+    if (CATEGORY_ORDER.includes(rawMuscle)) return rawMuscle;
+    if (rawMuscle === 'core / cardio') return 'core';
+    if (item && item.type === 'cardio') return 'cardio';
     if (/^(walk|walking|treadmill walk|incline walk|run|running|jog|jogging|bike|cycling|cardio)\b/i.test((name || '').trim())) {
       return 'cardio';
     }
-    return split;
+    return CATEGORY_ORDER.includes(fallbackSplit) ? fallbackSplit : 'push';
   }
   let rangeDays = 'all'; // 30 | 90 | 'all'
   let dualMode = 'top'; // 'top' | 'avg' | 'total_reps'
@@ -42,35 +47,43 @@ window.Cadence.Views.Exercises = (function () {
   let showStepsRaw = true;
   let cleanExercisesWidgetsDrag = null;
 
-  function buildCatalog(workouts, templates) {
+  function buildCatalog(workouts, templates, draft) {
     const map = new Map();
+    const hiddenSet = new Set(Store.getHiddenExercises());
     const sortedAsc = [...workouts].sort(
       (a, b) => a.date.localeCompare(b.date) || (a.createdAt || 0) - (b.createdAt || 0)
     );
 
+    // 1. Saved workout history
     for (const wk of sortedAsc) {
       for (const ex of wk.exercises || []) {
         const cleanName = (ex.name || '').trim();
         if (!cleanName) continue;
         const key = cleanName.toLowerCase();
+        if (hiddenSet.has(key)) continue;
+        const exType = ex.type || 'strength';
+        const exCat = resolveCategory(ex, cleanName, wk.split);
         if (!map.has(key)) {
-          const exType = ex.type || 'strength';
           map.set(key, {
             key,
             name: cleanName,
             split: wk.split,
-            category: resolveCategory(exType, cleanName, wk.split),
+            category: exCat,
             type: exType,
             muscle: ex.muscle || '',
             inRoutine: false,
+            routineSplits: [],
             templateItem: null,
             logs: []
           });
         }
         const entry = map.get(key);
+        if (ex.category || CATEGORY_ORDER.includes(String(ex.muscle || '').trim().toLowerCase())) {
+          entry.category = exCat;
+        }
         if (ex.type === 'cardio') {
           entry.type = 'cardio';
-          entry.category = 'cardio';
+          if (!ex.category) entry.category = 'cardio';
         }
         if (!entry.muscle && ex.muscle) entry.muscle = ex.muscle;
         entry.logs.push({
@@ -83,34 +96,62 @@ window.Cadence.Views.Exercises = (function () {
       }
     }
 
-    // Also include saved routine exercises that haven't been logged yet
+    // 2. All saved routine templates (authoritative for current category, type & custom routine exercises)
     for (const sp of U.SPLIT_ORDER) {
-      for (const item of templates[sp] || []) {
+      for (const item of (templates && templates[sp]) || []) {
         const cleanName = (item.name || '').trim();
         if (!cleanName) continue;
         const key = cleanName.toLowerCase();
+        if (hiddenSet.has(key)) continue;
         const itemType = item.type || 'strength';
+        const itemCat = resolveCategory(item, cleanName, sp);
         if (!map.has(key)) {
           map.set(key, {
             key,
             name: cleanName,
             split: sp,
-            category: resolveCategory(itemType, cleanName, sp),
+            category: itemCat,
             type: itemType,
             muscle: item.muscle || '',
             inRoutine: true,
+            routineSplits: [sp],
             templateItem: item,
             logs: []
           });
         } else {
           const entry = map.get(key);
           entry.inRoutine = true;
+          if (!entry.routineSplits.includes(sp)) entry.routineSplits.push(sp);
           entry.templateItem = item;
-          if (itemType === 'cardio') {
-            entry.type = 'cardio';
-            entry.category = 'cardio';
-          }
-          if (!entry.muscle && item.muscle) entry.muscle = item.muscle;
+          entry.category = itemCat;
+          entry.type = itemType;
+          if (item.muscle) entry.muscle = item.muscle;
+        }
+      }
+    }
+
+    // 3. Any custom exercises in the current active workout draft on Today
+    if (draft && Array.isArray(draft.exercises)) {
+      const draftSplit = U.SPLIT_ORDER.includes(draft.split) ? draft.split : 'push';
+      for (const ex of draft.exercises) {
+        const cleanName = (ex.name || '').trim();
+        if (!cleanName) continue;
+        const key = cleanName.toLowerCase();
+        if (hiddenSet.has(key)) continue;
+        if (!map.has(key)) {
+          const exType = ex.type || 'strength';
+          map.set(key, {
+            key,
+            name: cleanName,
+            split: draftSplit,
+            category: resolveCategory(ex, cleanName, draftSplit),
+            type: exType,
+            muscle: ex.muscle || '',
+            inRoutine: false,
+            routineSplits: [],
+            templateItem: null,
+            logs: []
+          });
         }
       }
     }
@@ -313,7 +354,8 @@ window.Cadence.Views.Exercises = (function () {
     const dUnit = U.distUnit(unit);
     const today = U.todayKey();
 
-    const fullCatalog = buildCatalog(workouts, templates);
+    const fullCatalog = buildCatalog(workouts, templates, Store.getDraft());
+    const hiddenExercises = Store.getHiddenExercises();
 
     if (params && params.name) {
       const want = params.name.trim().toLowerCase();
@@ -337,8 +379,10 @@ window.Cadence.Views.Exercises = (function () {
 
     const currentEx = filteredCatalog.find(c => c.key === selectedKey) || null;
     const isCardioCat = Boolean(currentEx && currentEx.category === 'cardio');
-    const meta = currentEx ? (isCardioCat ? U.SPLIT_META.core : U.SPLIT_META[currentEx.split]) : null;
-    const secondaryColor = currentEx && (currentEx.split === 'core' || isCardioCat) ? '#c85a32' : '#637348';
+    const meta = currentEx
+      ? (isCardioCat ? U.SPLIT_META.core : (U.SPLIT_META[currentEx.category] || U.SPLIT_META[currentEx.split] || U.SPLIT_META.push))
+      : null;
+    const secondaryColor = currentEx && (currentEx.category === 'core' || isCardioCat) ? '#c85a32' : '#637348';
 
     // Analyze all logs + range-filtered logs
     const allAnalyzed = currentEx ? currentEx.logs.map(l => analyzeLog(l, currentEx.type)) : [];
@@ -804,8 +848,9 @@ window.Cadence.Views.Exercises = (function () {
         ${fullCatalog.length === 0 ? `
           <section class="card empty-state" style="padding:48px 24px;">
             <div class="empty-state-icon">${Icons.barChart}</div>
-            <div style="font-weight:600;color:var(--ink-primary);">No exercises yet</div>
+            <div style="font-weight:600;color:var(--ink-primary);">No exercises in your list</div>
             <div style="font-size:var(--text-sm);max-width:380px;">Set up your routines on <a href="#/workouts" style="color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px;">Workouts</a> or start a session on <a href="#/today" style="color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px;">Today</a> to inspect per-exercise stats here.</div>
+            ${hiddenExercises.length ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-open-hidden-ex" style="margin-top:6px;">${Icons.refresh} Restore removed exercises (${hiddenExercises.length})</button>` : ''}
           </section>
         ` : `
           <!-- Clean Exercise Selector Card -->
@@ -813,21 +858,26 @@ window.Cadence.Views.Exercises = (function () {
             <div class="ex-picker-row">
               <div class="ex-picker-select-wrap">
                 <label class="field-label" for="ex-detail-select" style="margin-bottom:6px;display:block;">Exercise</label>
-                <select id="ex-detail-select" class="select ex-detail-select" aria-label="Choose exercise">
-                  ${filteredCatalog.length === 0 ? `<option value="">No exercises in this category</option>` : CATEGORY_ORDER.map(cat => {
-                    const group = filteredCatalog.filter(c => c.category === cat);
-                    if (!group.length) return '';
-                    return `
-                      <optgroup label="${U.escapeHtml(CATEGORY_LABEL[cat])}">
-                        ${group.map(c => {
-                          const cnt = c.logs.filter(l => (l.sets || []).some(s => s.done !== false)).length;
-                          const suffix = cnt > 0 ? ` (${cnt} ${cnt === 1 ? 'session' : 'sessions'})` : ' (not logged yet)';
-                          return `<option value="${U.escapeHtml(c.key)}" ${c.key === selectedKey ? 'selected' : ''}>${U.escapeHtml(c.name)}${suffix}</option>`;
-                        }).join('')}
-                      </optgroup>
-                    `;
-                  }).join('')}
-                </select>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <select id="ex-detail-select" class="select ex-detail-select" aria-label="Choose exercise" style="flex:1;min-width:0;">
+                    ${filteredCatalog.length === 0 ? `<option value="">No exercises in this category</option>` : CATEGORY_ORDER.map(cat => {
+                      const group = filteredCatalog.filter(c => c.category === cat);
+                      if (!group.length) return '';
+                      return `
+                        <optgroup label="${U.escapeHtml(CATEGORY_LABEL[cat])}">
+                          ${group.map(c => {
+                            const cnt = c.logs.filter(l => (l.sets || []).some(s => s.done !== false)).length;
+                            const suffix = cnt > 0 ? ` (${cnt} ${cnt === 1 ? 'session' : 'sessions'})` : ' (not logged yet)';
+                            return `<option value="${U.escapeHtml(c.key)}" ${c.key === selectedKey ? 'selected' : ''}>${U.escapeHtml(c.name)}${suffix}</option>`;
+                          }).join('')}
+                        </optgroup>
+                      `;
+                    }).join('')}
+                  </select>
+                  ${currentEx ? `
+                    <button type="button" class="btn-icon is-danger" id="btn-hide-current-ex" title="Remove ${U.escapeHtml(currentEx.name)} from choices" aria-label="Remove ${U.escapeHtml(currentEx.name)} from choices" style="flex-shrink:0;width:40px;height:40px;border:1px solid var(--border-hairline);border-radius:var(--radius-sm);background:var(--bg-canvas);">${Icons.trash}</button>
+                  ` : ''}
+                </div>
               </div>
               <div class="ex-picker-filters">
                 <span class="field-label" style="margin-bottom:6px;display:block;">Filter by category</span>
@@ -844,16 +894,25 @@ window.Cadence.Views.Exercises = (function () {
               <div class="ex-picker-meta">
                 ${isCardioCat
                   ? `<span class="badge split-badge-core"><span class="badge-dot"></span>Cardio</span>`
-                  : UI.splitBadgeHtml(currentEx.split)}
-                ${currentEx.muscle ? `<span class="badge badge-neutral" style="font-weight:500;">${U.escapeHtml(currentEx.muscle)}</span>` : ''}
+                  : UI.splitBadgeHtml(CATEGORY_ORDER.includes(currentEx.category) && currentEx.category !== 'cardio' ? currentEx.category : currentEx.split)}
+                ${currentEx.muscle && currentEx.muscle.trim().toLowerCase() !== (CATEGORY_LABEL[currentEx.category] || '').toLowerCase()
+                  ? `<span class="badge badge-neutral" style="font-weight:500;">${U.escapeHtml(currentEx.muscle)}</span>`
+                  : ''}
                 <span class="tabular" style="font-size:var(--text-xs);color:var(--ink-secondary);">
                   ${completedAll.length} ${completedAll.length === 1 ? 'session' : 'sessions'} logged
                   ${completedAll.length ? ` · Last: <strong style="color:var(--ink-primary);">${U.escapeHtml(U.formatDateShort(completedAll[completedAll.length - 1].date))}</strong>` : ''}
                   ${freqText ? ` · ${U.escapeHtml(freqText)}` : ''}
                   ${currentEx.templateItem && !completedAll.length ? ` · ${U.escapeHtml(renderRoutineTargetNote(currentEx.templateItem, unit, dUnit))}` : ''}
                 </span>
+                ${hiddenExercises.length ? `
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-open-hidden-ex" style="margin-left:auto;font-size:0.72rem;padding:2px 8px;">${Icons.refresh} Removed (${hiddenExercises.length})</button>
+                ` : ''}
               </div>
-            ` : ''}
+            ` : (hiddenExercises.length ? `
+              <div class="ex-picker-meta">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-open-hidden-ex" style="font-size:0.72rem;padding:2px 8px;">${Icons.refresh} Restore removed exercises (${hiddenExercises.length})</button>
+              </div>
+            ` : '')}
           </section>
 
           ${!currentEx ? '' : completed.length === 0 ? `
@@ -1174,6 +1233,101 @@ window.Cadence.Views.Exercises = (function () {
       selEl.addEventListener('change', () => {
         selectedKey = selEl.value;
         render(mount, app);
+      });
+    }
+
+    const hideExBtn = mount.querySelector('#btn-hide-current-ex');
+    if (hideExBtn && currentEx) {
+      hideExBtn.addEventListener('click', () => {
+        const splitsIn = currentEx.routineSplits || [];
+        const splitNames = splitsIn.map(sp => U.SPLIT_META[sp].name).join(', ');
+        UI.openModal({
+          title: `Remove ${currentEx.name}?`,
+          maxWidth: 420,
+          bodyHtml: `
+            <div class="stack-sm">
+              <p style="font-size:var(--text-sm);color:var(--ink-secondary);line-height:1.55;">
+                Removes <strong>${U.escapeHtml(currentEx.name)}</strong> from your Exercises dropdown and default library choices. Past workout history stays intact and you can restore it anytime.
+              </p>
+              ${splitsIn.length ? `
+                <label style="display:flex;align-items:center;gap:9px;padding:10px 12px;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--border-hairline);font-size:var(--text-xs);font-weight:600;color:var(--ink-primary);cursor:pointer;">
+                  <input type="checkbox" id="cb-rm-from-routines" checked style="accent-color:var(--accent);width:16px;height:16px;" />
+                  Also remove from ${U.escapeHtml(splitNames)} routine${splitsIn.length > 1 ? 's' : ''}
+                </label>
+              ` : ''}
+            </div>
+          `,
+          footerHtml: `
+            <button type="button" class="btn btn-secondary" data-modal-close>Cancel</button>
+            <button type="button" class="btn btn-danger-soft" id="btn-confirm-hide-ex">${Icons.trash} Remove</button>
+          `,
+          onMount(card, close) {
+            card.querySelector('#btn-confirm-hide-ex').addEventListener('click', () => {
+              const rmFromRoutines = Boolean(card.querySelector('#cb-rm-from-routines') && card.querySelector('#cb-rm-from-routines').checked);
+              const keyLower = currentEx.key;
+              if (rmFromRoutines && splitsIn.length) {
+                for (const sp of splitsIn) {
+                  const curTpl = Store.getState().templates[sp] || [];
+                  const nextTpl = curTpl.filter(it => (it.name || '').trim().toLowerCase() !== keyLower);
+                  if (nextTpl.length !== curTpl.length) {
+                    Store.updateTemplate(sp, nextTpl);
+                  }
+                }
+              }
+              Store.hideExercise(currentEx.name);
+              selectedKey = '';
+              close();
+              UI.toast(`Removed ${currentEx.name} from choices`, 'trash');
+            });
+          }
+        });
+      });
+    }
+
+    const openHiddenBtn = mount.querySelector('#btn-open-hidden-ex');
+    if (openHiddenBtn) {
+      openHiddenBtn.addEventListener('click', () => {
+        const renderHiddenModalList = (card) => {
+          const list = Store.getHiddenExercises();
+          const box = card.querySelector('#hidden-ex-list');
+          if (!box) return;
+          if (!list.length) {
+            box.innerHTML = `<div style="font-size:var(--text-sm);color:var(--ink-muted);text-align:center;padding:12px 0;">No removed exercises.</div>`;
+            return;
+          }
+          box.innerHTML = list.map(k => `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--border-hairline);">
+              <span style="font-size:var(--text-sm);font-weight:500;color:var(--ink-primary);text-transform:capitalize;">${U.escapeHtml(k)}</span>
+              <button type="button" class="btn btn-secondary btn-sm" data-unhide-ex="${U.escapeHtml(k)}">Restore</button>
+            </div>
+          `).join('');
+          box.querySelectorAll('[data-unhide-ex]').forEach(b => {
+            b.addEventListener('click', () => {
+              const nm = b.getAttribute('data-unhide-ex');
+              Store.unhideExercise(nm);
+              UI.toast('Exercise restored', 'refresh');
+              renderHiddenModalList(card);
+            });
+          });
+        };
+
+        UI.openModal({
+          title: 'Removed exercises',
+          maxWidth: 420,
+          bodyHtml: `<div id="hidden-ex-list" class="stack-xs"></div>`,
+          footerHtml: `
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-restore-all-hidden" style="margin-right:auto;">${Icons.refresh} Restore all</button>
+            <button type="button" class="btn btn-secondary" data-modal-close>Done</button>
+          `,
+          onMount(card, close) {
+            renderHiddenModalList(card);
+            card.querySelector('#btn-restore-all-hidden').addEventListener('click', () => {
+              Store.resetHiddenExercises();
+              UI.toast('All removed exercises restored', 'refresh');
+              close();
+            });
+          }
+        });
       });
     }
 
